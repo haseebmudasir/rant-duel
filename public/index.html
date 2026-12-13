@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Rant Duel: who suffered more?</title>
+  <meta name="description" content="Get matched with a stranger, rant about the same thing, score each other and find out who had the worse day.">
+  <meta property="og:title" content="Rant Duel: who suffered more?">
+  <meta property="og:description" content="Rant against a stranger. Get scored. Win (or lose) at suffering.">
+  <meta name="theme-color" content="#14111c">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🥊</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div id="app">
+
+  <!-- In-duel header: names, timer, live score, report -->
+  <header class="hud" id="hud" hidden>
+    <div class="hud-row">
+      <div class="hud-player you"><span class="tag">YOU</span><span id="hud-you"></span></div>
+      <div class="hud-timer" id="timer">2:00</div>
+      <div class="hud-player them"><span id="hud-them"></span><span class="tag">THEM</span></div>
+    </div>
+    <div class="scorebar">
+      <div class="bar you"><div class="fill" id="bar-you"></div><b id="score-you">–</b></div>
+      <div class="bar them"><div class="fill" id="bar-them"></div><b id="score-them">–</b></div>
+    </div>
+    <div class="hud-row small">
+      <span class="topic-chip">Topic: <b class="topic-text"></b></span>
+      <span class="hud-actions">
+        <button class="link-btn" data-action="forfeit">🏳️ Forfeit</button>
+        <button class="link-btn danger" data-action="report">🚩 Report</button>
+      </span>
+    </div>
+  </header>
+
+  <!-- 18+ gate -->
+  <section class="screen" id="screen-gate" hidden>
+    <h1 class="logo">RANT<br>DUEL</h1>
+    <p class="tagline">Two strangers. One topic. Who suffered more?</p>
+    <div class="card rules">
+      <h2>Before you enter the arena</h2>
+      <ul>
+        <li>You must be <b>18 or older</b>.</li>
+        <li>You'll be chatting with a <b>real stranger</b>. Never share your name, number, socials or location.</li>
+        <li>Roast the situation, not the person. No hate, harassment or sexual stuff.</li>
+        <li>Links, numbers and handles are removed automatically. Anyone can be reported and blocked.</li>
+        <li>Nothing is saved. Rants disappear when the duel ends.</li>
+      </ul>
+      <button class="btn big" id="agree-btn">I'm 18+ and I agree</button>
+    </div>
+  </section>
+
+  <!-- Home -->
+  <section class="screen" id="screen-home" hidden>
+    <h1 class="logo">RANT<br>DUEL</h1>
+    <p class="tagline">Two strangers. One topic. Who suffered more?</p>
+    <div class="live-stats">
+      <span><b id="stat-online">–</b> online</span>
+      <span><b id="stat-duels">–</b> duels fought today</span>
+    </div>
+    <form class="card" id="find-form">
+      <label for="name-input">Your fighter name</label>
+      <input id="name-input" maxlength="16" placeholder="e.g. ChaiAddict" autocomplete="off" required>
+      <label for="topic-select">Topic</label>
+      <select id="topic-select"></select>
+      <button class="btn big" type="submit">🥊 Find a duel</button>
+    </form>
+    <div class="card record" id="record"></div>
+    <details class="card how">
+      <summary>How it works</summary>
+      <ol>
+        <li><b>Rant</b>: 2 minutes to vent about the topic. Your opponent does the same.</li>
+        <li><b>Rate</b>: read their rant and score it on suffering, drama, pettiness, funny and validity.</li>
+        <li><b>Rebuttal</b>: one comeback. "You think THAT'S bad?"</li>
+        <li><b>Verdict</b>: vote on who suffered more. Bonus points for CAPS rage, speed and making them admit defeat.</li>
+        <li><b>Scorecard</b>: get your official result to share. Then chat if you both want to.</li>
+      </ol>
+    </details>
+  </section>
+
+  <!-- Searching -->
+  <section class="screen center" id="screen-search" hidden>
+    <div class="pulse">🥊</div>
+    <h2>Looking for someone who's also suffering…</h2>
+    <p class="muted">Keep this tab open. Share the site with a friend to get matched faster.</p>
+    <button class="btn ghost" id="cancel-search">Cancel</button>
+  </section>
+
+  <!-- VS -->
+  <section class="screen center" id="screen-vs" hidden>
+    <div class="vs-wrap">
+      <div class="vs-name you" id="vs-you"></div>
+      <div class="vs-mark">VS</div>
+      <div class="vs-name them" id="vs-them"></div>
+    </div>
+    <p class="vs-topic">Topic: <b class="topic-text"></b></p>
+    <p class="muted">Get your rage ready…</p>
+  </section>
+
+  <!-- Round 1: rant -->
+  <section class="screen" id="screen-rant" hidden>
+    <p class="round">ROUND 1 · THE RANT</p>
+    <h2>Rant about: <span class="topic-text accent"></span></h2>
+    <textarea id="rant-input" maxlength="600" placeholder="Let it all out. CAPS LOCK is worth bonus points…"></textarea>
+    <div class="input-meta"><span id="rant-count">0/600</span><span id="caps-meter"></span></div>
+    <button class="btn big" id="rant-submit">Submit rant</button>
+    <p class="status" id="rant-status"></p>
+  </section>
+
+  <!-- Round 2: rate -->
+  <section class="screen" id="screen-rate" hidden>
+    <p class="round">ROUND 2 · THE REVEAL</p>
+    <div class="rant-pair">
+      <div class="rant-card you"><span class="who">Your rant</span><p id="rate-my-rant"></p></div>
+      <div class="rant-card them"><span class="who">Their rant</span><p id="rate-their-rant"></p></div>
+    </div>
+    <div class="reactions" id="reaction-bar" aria-label="Send a reaction"></div>
+    <div class="card">
+      <h3>Score their rant</h3>
+      <div id="sliders"></div>
+      <button class="btn big" id="rate-submit">Lock in scores</button>
+      <p class="status" id="rate-status"></p>
+    </div>
+  </section>
+
+  <!-- Round 3: rebuttal -->
+  <section class="screen" id="screen-rebuttal" hidden>
+    <p class="round">ROUND 3 · THE REBUTTAL</p>
+    <div class="rant-card them"><span class="who">They said</span><p id="reb-their-rant"></p></div>
+    <h2>Your comeback</h2>
+    <textarea id="reb-input" class="short" maxlength="200" placeholder="You think THAT'S bad? Listen…"></textarea>
+    <div class="input-meta"><span id="reb-count">0/200</span></div>
+    <button class="btn big" id="reb-submit">Fire comeback</button>
+    <p class="status" id="reb-status"></p>
+  </section>
+
+  <!-- Verdict -->
+  <section class="screen" id="screen-verdict" hidden>
+    <p class="round">FINAL ROUND · THE VERDICT</p>
+    <div class="rant-pair">
+      <div class="rant-card you"><span class="who">Your comeback</span><p id="ver-my-reb"></p></div>
+      <div class="rant-card them"><span class="who">Their comeback</span><p id="ver-their-reb"></p></div>
+    </div>
+    <div class="reactions" id="reaction-bar-2" aria-label="Send a reaction"></div>
+    <h2 class="center-text">Who suffered more?</h2>
+    <div class="vote-row">
+      <button class="btn vote you" data-vote="me">😩 I did</button>
+      <button class="btn vote them" data-vote="them">🫡 They did</button>
+    </div>
+    <p class="muted center-text small">Admitting they had it worse gives them +5. Both voting for yourselves = petty draw.</p>
+    <p class="status" id="vote-status"></p>
+  </section>
+
+  <!-- Result -->
+  <section class="screen" id="screen-result" hidden>
+    <div id="scorecard" class="scorecard"></div>
+    <div class="result-actions">
+      <button class="btn" id="share-btn">Share on X / Twitter</button>
+      <button class="btn ghost" id="download-btn">Download image</button>
+      <button class="btn ghost" id="chat-btn">💬 Let's talk</button>
+      <button class="btn ghost" id="again-btn">🥊 New duel</button>
+    </div>
+    <p class="status center-text" id="result-status"></p>
+    <p class="center-text"><button class="link-btn danger" data-action="report">🚩 Report this person</button></p>
+  </section>
+
+  <!-- Chat -->
+  <section class="screen" id="screen-chat" hidden>
+    <div class="chat-head">
+      <span>💬 Chat with <b id="chat-them"></b></span>
+      <span class="hud-timer small" id="chat-timer">5:00</span>
+    </div>
+    <div class="chat-log" id="chat-log" aria-live="polite"></div>
+    <form class="chat-form" id="chat-form">
+      <input id="chat-input" maxlength="300" placeholder="Say something nice (or petty)…" autocomplete="off">
+      <button class="btn" type="submit">Send</button>
+    </form>
+    <p class="center-text">
+      <button class="link-btn" id="chat-leave">Leave chat</button>
+      <button class="link-btn danger" data-action="report">🚩 Report</button>
+    </p>
+  </section>
+
+  <!-- Ended -->
+  <section class="screen center" id="screen-ended" hidden>
+    <div class="pulse" id="ended-emoji">🏃</div>
+    <h2 id="ended-title">Duel over</h2>
+    <p class="muted" id="ended-text"></p>
+    <button class="btn big" id="ended-home">Back to the arena</button>
+  </section>
+
+  <div id="reactions-layer" aria-hidden="true"></div>
+
+  <!-- Report modal -->
+  <div class="modal" id="report-modal" hidden>
+    <form class="card" id="report-form">
+      <h3>Report this person</h3>
+      <p class="muted small">This ends the duel right away. People reported by several others get blocked.</p>
+      <label class="radio"><input type="radio" name="reason" value="Harassment or hate" checked> Harassment or hate</label>
+      <label class="radio"><input type="radio" name="reason" value="Sexual content"> Sexual content</label>
+      <label class="radio"><input type="radio" name="reason" value="Asking for or sharing personal info"> Asking for or sharing personal info</label>
+      <label class="radio"><input type="radio" name="reason" value="Seems under 18"> Seems under 18</label>
+      <label class="radio"><input type="radio" name="reason" value="Spam"> Spam</label>
+      <div class="row">
+        <button class="btn ghost" type="button" id="report-cancel">Cancel</button>
+        <button class="btn danger-btn" type="submit">Report & end duel</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script src="/socket.io/socket.io.js"></script>
+<script src="/vendor/html2canvas.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

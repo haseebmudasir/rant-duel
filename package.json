@@ -1,0 +1,22 @@
+{
+  "name": "rant-duel",
+  "version": "1.0.0",
+  "description": "Rant Duel: get matched with a stranger and find out who suffered more.",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "TIME_SCALE=0.25 node server.js"
+  },
+  "license": "ISC",
+  "dependencies": {
+    "express": "^5.3.0",
+    "html2canvas": "^1.4.1",
+    "socket.io": "^4.8.4"
+  },
+  "devDependencies": {
+    "socket.io-client": "^4.8.4"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
