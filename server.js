@@ -7,6 +7,7 @@
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const crypto = require('crypto');
 const { Server } = require('socket.io');
 const BLOCKED_WORDS = require('./blocked-words');
 
@@ -15,6 +16,8 @@ const PORT = process.env.PORT || 3000;
 const SCALE = Number(process.env.TIME_SCALE) || 1;
 // If the frontend is hosted on a different domain, set CLIENT_ORIGIN to it.
 const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || '*';
+// Password for the private stats page at /stats. The page is off until this is set.
+const STATS_KEY = process.env.STATS_KEY || '';
 
 const app = express();
 const server = http.createServer(app);
@@ -70,20 +73,129 @@ let waiting = null;
 const rooms = new Map();
 const reportsByIp = new Map(); // reported IP -> Set of reporter IPs
 const bannedIps = new Set();
-let stats = { day: today(), duels: 0 };
 let roomCounter = 0;
 
-function today() { return new Date().toISOString().slice(0, 10); }
+// Uses the server's time zone. Set TZ=Asia/Karachi on the server so "today" means Pakistan time.
+function today(d = new Date()) {
+  return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+}
 function ipOf(socket) {
   const fwd = socket.handshake.headers['x-forwarded-for'];
   return (fwd ? String(fwd).split(',')[0] : socket.handshake.address || '').trim();
 }
 function pick(list) { return list[Math.floor(Math.random() * list.length)]; }
 function broadcastStats() {
-  if (stats.day !== today()) stats = { day: today(), duels: 0 };
-  io.emit('stats', { online: io.engine.clientsCount, duels: stats.duels });
+  const online = io.engine.clientsCount;
+  const d = D();
+  if (online > d.peakOnline) { d.peakOnline = online; d.peakAt = Date.now(); }
+  io.emit('stats', { online, duels: d.duelsFinished });
 }
 setInterval(broadcastStats, 10000);
+
+// ---------- Analytics (kept in memory, last 7 days) ----------
+const DUEL_PHASES = ['vs', 'rant', 'rate', 'rebuttal', 'verdict'];
+const serverStartedAt = Date.now();
+function freshDay() {
+  return {
+    day: today(),
+    searches: 0, cancelledSearches: 0, waitMsTotal: 0, waitCount: 0,
+    duelsStarted: 0, duelsFinished: 0, durationMsTotal: 0,
+    abandoned: 0, abandonedIn: { vs: 0, rant: 0, rate: 0, rebuttal: 0, verdict: 0 },
+    topics: {},
+    miseryTotal: 0, miseryCount: 0, maxMisery: 0,
+    verdicts: { decisive: 0, draw: 0, petty: 0, wholesome: 0, unanimous: 0, noVotes: 0 },
+    chatRequests: 0, chatsStarted: 0, chatMessages: 0, reactions: 0,
+    reports: 0, bans: 0,
+    peakOnline: 0, peakAt: null,
+    hourly: new Array(24).fill(0)
+  };
+}
+let dayStats = freshDay();
+const history = []; // finished days, newest first
+function D() {
+  if (dayStats.day !== today()) {
+    history.unshift(summarize(dayStats));
+    history.length = Math.min(history.length, 7);
+    dayStats = freshDay();
+  }
+  return dayStats;
+}
+function avg(total, n) { return n ? Math.round((total / n) * 10) / 10 : null; }
+function summarize(d) {
+  return {
+    day: d.day,
+    searches: d.searches,
+    cancelledSearches: d.cancelledSearches,
+    avgWaitSec: avg(d.waitMsTotal / 1000, d.waitCount),
+    duelsStarted: d.duelsStarted,
+    duelsFinished: d.duelsFinished,
+    completionRate: d.duelsStarted ? Math.round((d.duelsFinished / d.duelsStarted) * 100) : null,
+    avgDurationSec: avg(d.durationMsTotal / 1000, d.duelsFinished),
+    abandoned: d.abandoned,
+    abandonedIn: d.abandonedIn,
+    topTopics: Object.entries(d.topics).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([topic, count]) => ({ topic, count })),
+    avgMisery: avg(d.miseryTotal, d.miseryCount),
+    maxMisery: d.maxMisery,
+    verdicts: d.verdicts,
+    chatRequests: d.chatRequests,
+    chatsStarted: d.chatsStarted,
+    chatMessages: d.chatMessages,
+    reactions: d.reactions,
+    reports: d.reports,
+    bans: d.bans,
+    peakOnline: d.peakOnline,
+    peakAt: d.peakAt,
+    hourly: d.hourly
+  };
+}
+function snapshot() {
+  let inDuel = 0, inResult = 0, inChat = 0;
+  rooms.forEach((r) => {
+    if (DUEL_PHASES.includes(r.phase)) inDuel++;
+    else if (r.phase === 'result') inResult++;
+    else if (r.phase === 'chat') inChat++;
+  });
+  return {
+    now: Date.now(),
+    serverStartedAt,
+    timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    live: {
+      online: io.engine.clientsCount,
+      searching: waiting && waiting.connected ? 1 : 0,
+      duelsInProgress: inDuel,
+      onResultScreen: inResult,
+      chatsInProgress: inChat
+    },
+    today: summarize(D()),
+    history
+  };
+}
+
+// Private stats endpoint. The key is sent in a header so it doesn't end up in URLs or logs.
+const failedLogins = new Map(); // ip -> { count, since }
+function keyMatches(given) {
+  const a = crypto.createHash('sha256').update(String(given)).digest();
+  const b = crypto.createHash('sha256').update(STATS_KEY).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+app.get('/stats', (req, res) => res.sendFile(path.join(__dirname, 'public', 'stats.html')));
+app.get('/api/stats', (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  if (!STATS_KEY) return res.status(503).json({ error: 'The stats page is off. Set STATS_KEY on the server to turn it on.' });
+  const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+  const f = failedLogins.get(ip);
+  if (f && Date.now() - f.since < 10 * 60 * 1000 && f.count >= 10) {
+    return res.status(429).json({ error: 'Too many wrong tries. Wait 10 minutes.' });
+  }
+  if (!keyMatches(req.get('x-stats-key') || '')) {
+    const cur = f && Date.now() - f.since < 10 * 60 * 1000 ? f : { count: 0, since: Date.now() };
+    cur.count++;
+    failedLogins.set(ip, cur);
+    return res.status(401).json({ error: 'Wrong key.' });
+  }
+  failedLogins.delete(ip);
+  res.json(snapshot());
+});
 
 // ---------- Duel flow ----------
 function createRoom(a, b) {
@@ -103,9 +215,16 @@ function createRoom(a, b) {
     rebuttals: [null, null],
     votes: [null, null], // votes[i] = index of who player i says suffered more
     chatWant: [false, false],
-    lastMsg: [0, 0]
+    lastMsg: [0, 0],
+    startedAt: Date.now()
   };
   rooms.set(id, room);
+  const d = D();
+  d.duelsStarted++;
+  d.hourly[new Date().getHours()]++;
+  [a, b].forEach((s) => {
+    if (s.data.searchStart) { d.waitMsTotal += Date.now() - s.data.searchStart; d.waitCount++; s.data.searchStart = null; }
+  });
   room.players.forEach((s, i) => {
     s.join(id);
     s.data.roomId = id;
@@ -205,7 +324,17 @@ function finish(room) {
   else { const v = v0 !== null ? v0 : v1; verdict = `${room.names[v]} got a vote for suffering more.`; }
 
   room.players.forEach((s) => s.emit('result', { topic: room.topic, players, winner, verdict }));
-  stats.day === today() ? stats.duels++ : (stats = { day: today(), duels: 1 });
+
+  const d = D();
+  d.duelsFinished++;
+  d.durationMsTotal += Date.now() - room.startedAt;
+  d.topics[room.topic] = (d.topics[room.topic] || 0) + 1;
+  players.forEach((p) => { d.miseryTotal += p.misery; d.miseryCount++; d.maxMisery = Math.max(d.maxMisery, p.misery); });
+  if (v0 === null && v1 === null) d.verdicts.noVotes++;
+  else if (v0 === 0 && v1 === 1) d.verdicts.petty++;
+  else if (v0 === 1 && v1 === 0) d.verdicts.wholesome++;
+  else if (v0 === v1) d.verdicts.unanimous++;
+  if (winner === null) d.verdicts.draw++; else d.verdicts.decisive++;
   broadcastStats();
   // Results stay up; close the room if nobody starts a chat within 2 minutes.
   room.timer = setTimeout(() => {
@@ -216,6 +345,7 @@ function finish(room) {
 }
 
 function startChat(room) {
+  D().chatsStarted++;
   startPhase(room, 'chat', SECONDS.chat, () => {
     room.players.forEach((s) => s.emit('room_closed', { reason: 'chat_over' }));
     closeRoom(room);
@@ -235,6 +365,11 @@ function leaveRoom(socket) {
   const room = rooms.get(socket.data.roomId);
   if (!room) return;
   const other = room.players[1 - socket.data.idx];
+  if (DUEL_PHASES.includes(room.phase)) {
+    const d = D();
+    d.abandoned++;
+    d.abandonedIn[room.phase]++;
+  }
   other.emit('opponent_left', { phase: room.phase });
   closeRoom(room);
 }
@@ -264,6 +399,7 @@ io.on('connection', (socket) => {
     data = data || {};
     socket.data.name = clean(data.name, LIMITS.name) || 'Anonymous';
     socket.data.topic = TOPICS.includes(data.topic) ? data.topic : null;
+    if (waiting !== socket) { D().searches++; socket.data.searchStart = Date.now(); }
     if (waiting && waiting !== socket && waiting.connected && !waiting.data.roomId) {
       const other = waiting;
       waiting = null;
@@ -274,7 +410,9 @@ io.on('connection', (socket) => {
     }
   });
 
-  socket.on('cancel_search', () => { if (waiting === socket) waiting = null; });
+  socket.on('cancel_search', () => {
+    if (waiting === socket) { waiting = null; D().cancelledSearches++; socket.data.searchStart = null; }
+  });
 
   socket.on('submit_rant', (text) => inPhase(socket, ['rant'], (room, i) => {
     if (room.rants[i] !== null) return;
@@ -287,6 +425,7 @@ io.on('connection', (socket) => {
   socket.on('react', (emoji) => inPhase(socket, ['rate', 'rebuttal', 'verdict'], (room, i) => {
     if (!REACTIONS.includes(emoji) || tooFast(room, i, 700)) return;
     room.players[1 - i].emit('reaction', emoji);
+    D().reactions++;
   }));
 
   socket.on('submit_rating', (scores) => inPhase(socket, ['rate'], (room, i) => {
@@ -314,6 +453,7 @@ io.on('connection', (socket) => {
   }));
 
   socket.on('want_chat', () => inPhase(socket, ['result'], (room, i) => {
+    if (!room.chatWant[i]) D().chatRequests++;
     room.chatWant[i] = true;
     if (room.chatWant.every(Boolean)) startChat(room);
     else room.players[1 - i].emit('chat_request');
@@ -322,7 +462,7 @@ io.on('connection', (socket) => {
   socket.on('chat_msg', (text) => inPhase(socket, ['chat'], (room, i) => {
     if (tooFast(room, i, 600)) return;
     const t = clean(text, LIMITS.chat);
-    if (t) io.to(room.id).emit('chat_msg', { from: i, text: t });
+    if (t) { io.to(room.id).emit('chat_msg', { from: i, text: t }); D().chatMessages++; }
   }));
 
   socket.on('report', (reason) => {
@@ -344,10 +484,12 @@ io.on('connection', (socket) => {
     const reporters = reportsByIp.get(otherIp) || new Set();
     reporters.add(ip);
     reportsByIp.set(otherIp, reporters);
+    D().reports++;
     socket.emit('room_closed', { reason: 'reported' });
     other.emit('room_closed', { reason: 'ended' });
     closeRoom(room);
     if (reporters.size >= REPORTS_TO_BAN) {
+      if (!bannedIps.has(otherIp)) D().bans++;
       bannedIps.add(otherIp);
       other.emit('banned');
       other.disconnect(true);
