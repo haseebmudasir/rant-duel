@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Rant Duel · Stats</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📊</text></svg>">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Bungee&family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+  <style>
+    :root {
+      --bg: #14111c; --panel: #1f1a2b; --panel-2: #2a2339; --line: #3a3150;
+      --text: #f4efe6; --muted: #a79fb8; --you: #ffd23f; --them: #ff3e7f; --good: #4ade80;
+      --display: 'Bungee', 'Impact', sans-serif; --body: 'Rubik', system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--body); }
+    [hidden] { display: none !important; }
+    main { max-width: 1100px; margin: 0 auto; padding: 20px 16px 48px; }
+    h1 { font-family: var(--display); color: var(--you); text-shadow: 3px 3px 0 var(--them); margin: 0; font-size: 1.8rem; }
+    h2 { font-size: 1rem; margin: 0 0 12px; color: var(--muted); font-weight: 500; text-transform: uppercase; letter-spacing: 1px; }
+    .top { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 20px; }
+    .meta { color: var(--muted); font-size: .85rem; display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
+    .live-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--good); margin-right: 6px; animation: blink 2s infinite; }
+    @keyframes blink { 50% { opacity: .3; } }
+    .card { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 16px; }
+    .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 12px; margin-bottom: 12px; }
+    .tile .label { color: var(--muted); font-size: .8rem; }
+    .tile .value { font-family: var(--display); font-size: 1.9rem; margin-top: 4px; line-height: 1.1; }
+    .tile .sub { color: var(--muted); font-size: .8rem; margin-top: 4px; }
+    .tile.hero .value { color: var(--you); }
+    .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+    .wide { grid-column: 1 / -1; }
+    .hours { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; align-items: end; height: 150px; }
+    .hours .col { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; height: 100%; }
+    .hours .bar { width: 100%; background: var(--you); border-radius: 3px 3px 0 0; min-height: 2px; }
+    .hours .bar.zero { background: var(--panel-2); }
+    .hours .bar.now { background: var(--them); }
+    .hours .n { font-size: .65rem; color: var(--muted); margin-bottom: 2px; min-height: .8rem; }
+    .hour-labels { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; margin-top: 4px; }
+    .hour-labels span { font-size: .65rem; color: var(--muted); text-align: center; }
+    .rows .row { display: grid; grid-template-columns: 130px 1fr 48px; gap: 10px; align-items: center; margin: 9px 0; font-size: .9rem; }
+    .rows .track { background: var(--panel-2); border-radius: 6px; height: 12px; overflow: hidden; }
+    .rows .fill { height: 100%; background: var(--them); border-radius: 6px; }
+    .rows .fill.alt { background: var(--you); }
+    .rows .num { text-align: right; font-variant-numeric: tabular-nums; }
+    .empty { color: var(--muted); font-size: .9rem; }
+    table { width: 100%; border-collapse: collapse; font-size: .9rem; font-variant-numeric: tabular-nums; }
+    th, td { padding: 8px 6px; text-align: right; border-bottom: 1px solid var(--line); }
+    th:first-child, td:first-child { text-align: left; }
+    th { color: var(--muted); font-weight: 500; }
+    .note { color: var(--muted); font-size: .8rem; margin-top: 16px; line-height: 1.5; }
+    .login { max-width: 380px; margin: 18vh auto 0; text-align: center; }
+    .login input { width: 100%; font: inherit; color: var(--text); background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 14px 0 10px; }
+    button { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 12px 18px; cursor: pointer; background: var(--you); color: #1a1408; }
+    .login button { width: 100%; }
+    .ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 6px 12px; font-weight: 500; }
+    .error { color: var(--them); min-height: 1.4em; font-size: .9rem; }
+    @media (max-width: 720px) {
+      .grid { grid-template-columns: 1fr; }
+      .rows .row { grid-template-columns: 100px 1fr 40px; }
+      .hours .n { display: none; }
+    }
+  </style>
+</head>
+<body>
+<main>
+  <form class="card login" id="login">
+    <h1>STATS</h1>
+    <p style="color:var(--muted)">Private dashboard for Rant Duel.</p>
+    <label for="key" class="sr" hidden>Stats key</label>
+    <input id="key" type="password" placeholder="Stats key" autocomplete="current-password" required>
+    <button type="submit">Open dashboard</button>
+    <p class="error" id="login-error"></p>
+  </form>
+
+  <div id="dash" hidden>
+    <div class="top">
+      <h1>RANT DUEL STATS</h1>
+      <div class="meta">
+        <span><span class="live-dot"></span><span id="updated">Updating…</span></span>
+        <span id="tz"></span>
+        <button class="ghost" id="logout" type="button">Lock</button>
+      </div>
+    </div>
+
+    <h2>Right now</h2>
+    <div class="tiles" id="live"></div>
+
+    <h2>Today</h2>
+    <div class="tiles" id="today"></div>
+
+    <div class="grid">
+      <div class="card wide">
+        <h2>Duels started by hour</h2>
+        <div class="hours" id="hours"></div>
+        <div class="hour-labels" id="hour-labels"></div>
+      </div>
+      <div class="card">
+        <h2>Where people quit mid-duel</h2>
+        <div class="rows" id="dropoff"></div>
+      </div>
+      <div class="card">
+        <h2>Top topics (finished duels)</h2>
+        <div class="rows" id="topics"></div>
+      </div>
+      <div class="card">
+        <h2>How duels end</h2>
+        <div class="rows" id="verdicts"></div>
+      </div>
+      <div class="card">
+        <h2>Social</h2>
+        <div class="rows" id="social"></div>
+      </div>
+      <div class="card wide">
+        <h2>Last 7 days</h2>
+        <div id="history"></div>
+      </div>
+    </div>
+
+    <p class="note">
+      Stats are kept in the server's memory, so they reset whenever the server restarts or redeploys.
+      "Online" counts open tabs, including people still on the home screen. Refreshes every 15 seconds.
+    </p>
+  </div>
+</main>
+
+<script>
+(() => {
+  'use strict';
+  const $ = (s) => document.querySelector(s);
+  const session = {
+    get() { try { return sessionStorage.getItem('rd_stats_key') || ''; } catch (e) { return ''; } },
+    set(v) { try { sessionStorage.setItem('rd_stats_key', v); } catch (e) { /* ignore */ } },
+    clear() { try { sessionStorage.removeItem('rd_stats_key'); } catch (e) { /* ignore */ } }
+  };
+  let key = session.get();
+  let timer = null;
+
+  const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+  const fmt = (n) => (n == null ? '–' : Number(n).toLocaleString());
+  const secs = (s) => {
+    if (s == null) return '–';
+    if (s < 60) return Math.round(s) + 's';
+    return Math.floor(s / 60) + 'm ' + String(Math.round(s % 60)).padStart(2, '0') + 's';
+  };
+  const time = (ms) => (ms ? new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+
+  function tiles(box, items) {
+    box.replaceChildren();
+    items.forEach(([label, value, sub, hero]) => {
+      const t = el('div', 'card tile' + (hero ? ' hero' : ''));
+      t.append(el('div', 'label', label), el('div', 'value', value));
+      if (sub) t.append(el('div', 'sub', sub));
+      box.appendChild(t);
+    });
+  }
+
+  function rows(box, items, alt) {
+    box.replaceChildren();
+    const max = Math.max(1, ...items.map((i) => i[1]));
+    if (!items.length || items.every((i) => !i[1])) { box.appendChild(el('p', 'empty', 'Nothing yet today.')); return; }
+    items.forEach(([label, n]) => {
+      const r = el('div', 'row');
+      const track = el('div', 'track');
+      const fill = el('div', 'fill' + (alt ? ' alt' : ''));
+      fill.style.width = (n / max) * 100 + '%';
+      track.appendChild(fill);
+      r.append(el('span', null, label), track, el('span', 'num', fmt(n)));
+      box.appendChild(r);
+    });
+  }
+
+  function render(s) {
+    const t = s.today;
+    const L = s.live;
+    tiles($('#live'), [
+      ['Online now', fmt(L.online), 'open tabs', true],
+      ['Duels in progress', fmt(L.duelsInProgress)],
+      ['Searching', fmt(L.searching), 'waiting for a match'],
+      ['Chats in progress', fmt(L.chatsInProgress)],
+      ['On scorecard', fmt(L.onResultScreen)]
+    ]);
+    tiles($('#today'), [
+      ['Duels finished', fmt(t.duelsFinished), fmt(t.duelsStarted) + ' started', true],
+      ['Completion rate', t.completionRate == null ? '–' : t.completionRate + '%', fmt(t.abandoned) + ' quit mid-duel'],
+      ['Peak online', fmt(t.peakOnline), t.peakAt ? 'at ' + time(t.peakAt) : ''],
+      ['Avg wait for match', secs(t.avgWaitSec), fmt(t.cancelledSearches) + ' gave up waiting'],
+      ['Avg duel length', secs(t.avgDurationSec)],
+      ['Avg misery index', t.avgMisery == null ? '–' : t.avgMisery, 'highest: ' + fmt(t.maxMisery)],
+      ['Chats started', fmt(t.chatsStarted), fmt(t.chatRequests) + ' requests'],
+      ['Reports', fmt(t.reports), fmt(t.bans) + ' bans']
+    ]);
+
+    // Hourly chart
+    const hours = $('#hours');
+    const labels = $('#hour-labels');
+    hours.replaceChildren();
+    labels.replaceChildren();
+    const max = Math.max(1, ...t.hourly);
+    const nowHour = new Date(s.now).toLocaleString('en-US', { hour: 'numeric', hour12: false, timeZone: s.timeZone });
+    t.hourly.forEach((n, h) => {
+      const col = el('div', 'col');
+      col.title = `${String(h).padStart(2, '0')}:00 · ${n} duel${n === 1 ? '' : 's'}`;
+      const bar = el('div', 'bar' + (n ? '' : ' zero') + (String(h) === String(Number(nowHour) % 24) ? ' now' : ''));
+      bar.style.height = (n / max) * 100 + '%';
+      col.append(el('span', 'n', n ? String(n) : ''), bar);
+      hours.appendChild(col);
+      labels.appendChild(el('span', null, h % 3 === 0 ? String(h).padStart(2, '0') : ''));
+    });
+
+    rows($('#dropoff'), [
+      ['VS screen', t.abandonedIn.vs], ['Rant', t.abandonedIn.rant], ['Rate', t.abandonedIn.rate],
+      ['Rebuttal', t.abandonedIn.rebuttal], ['Verdict', t.abandonedIn.verdict]
+    ]);
+    rows($('#topics'), t.topTopics.map((x) => [x.topic, x.count]), true);
+    rows($('#verdicts'), [
+      ['Clear winner', t.verdicts.decisive], ['Draw', t.verdicts.draw], ['Unanimous vote', t.verdicts.unanimous],
+      ['Petty draw 🤡', t.verdicts.petty], ['Wholesome 🤝', t.verdicts.wholesome], ['Nobody voted', t.verdicts.noVotes]
+    ], true);
+    rows($('#social'), [
+      ['Reactions sent', t.reactions], ['Chat requests', t.chatRequests],
+      ['Chats started', t.chatsStarted], ['Chat messages', t.chatMessages]
+    ]);
+
+    // History table
+    const hist = $('#history');
+    hist.replaceChildren();
+    const days = [t].concat(s.history);
+    const table = el('table');
+    const head = el('tr');
+    ['Day', 'Started', 'Finished', 'Completion', 'Peak online', 'Avg misery', 'Chats', 'Reports'].forEach((h) => head.appendChild(el('th', null, h)));
+    table.appendChild(head);
+    days.forEach((d, i) => {
+      const tr = el('tr');
+      [i === 0 ? d.day + ' (today)' : d.day, fmt(d.duelsStarted), fmt(d.duelsFinished),
+        d.completionRate == null ? '–' : d.completionRate + '%', fmt(d.peakOnline),
+        d.avgMisery == null ? '–' : d.avgMisery, fmt(d.chatsStarted), fmt(d.reports)]
+        .forEach((v) => tr.appendChild(el('td', null, v)));
+      table.appendChild(tr);
+    });
+    hist.appendChild(table);
+
+    $('#updated').textContent = 'Updated ' + new Date().toLocaleTimeString();
+    $('#tz').textContent = 'Server time zone: ' + s.timeZone + ' · up since ' + new Date(s.serverStartedAt).toLocaleString();
+  }
+
+  async function load() {
+    try {
+      const res = await fetch('/api/stats', { headers: { 'x-stats-key': key }, cache: 'no-store' });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        if (res.status === 401 || res.status === 429 || res.status === 503) { lock(data.error || 'Could not open stats.'); return; }
+        throw new Error(data.error || 'Request failed');
+      }
+      $('#login').hidden = true;
+      $('#dash').hidden = false;
+      render(data);
+    } catch (e) {
+      $('#updated').textContent = 'Could not refresh. Retrying…';
+    }
+  }
+
+  function lock(message) {
+    clearInterval(timer);
+    key = '';
+    session.clear();
+    $('#dash').hidden = true;
+    $('#login').hidden = false;
+    $('#login-error').textContent = message || '';
+  }
+
+  $('#login').addEventListener('submit', (e) => {
+    e.preventDefault();
+    key = $('#key').value;
+    session.set(key);
+    $('#login-error').textContent = '';
+    load();
+    clearInterval(timer);
+    timer = setInterval(load, 15000);
+  });
+  $('#logout').addEventListener('click', () => lock(''));
+
+  if (key) { load(); timer = setInterval(load, 15000); }
+})();
+</script>
+</body>
+</html>
