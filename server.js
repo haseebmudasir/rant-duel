@@ -28,9 +28,11 @@ app.use('/vendor', express.static(path.join(__dirname, 'node_modules/html2canvas
 app.get('/health', (req, res) => res.send('ok'));
 
 // ---------- Settings ----------
-const SECONDS = { vs: 4, rant: 120, rate: 60, rebuttal: 60, verdict: 30, chat: 300 };
+const SECONDS = { vs: 4, rant: 180, rate: 45, rebuttal: 60, verdict: 30, chat: 300 };
 const LIMITS = { name: 16, rant: 600, rebuttal: 200, chat: 300, reason: 60 };
-const CATEGORIES = ['suffering', 'drama', 'pettiness', 'funny', 'validity'];
+// Round 2: each player taps a suffering level (1-5) and gives the other's rant a badge.
+const LEVELS = [1, 2, 3, 4, 5]; // worth 10, 20, 30, 40, 50 points
+const BADGES = ['hilarious', 'dramatic', 'petty', 'valid', 'clown'];
 const REACTIONS = ['😭', '💀', '😂', '😤', '🤡', '🫡', '😱', '🙄'];
 const REPORTS_TO_BAN = 3;
 const TOPICS = [
@@ -39,15 +41,19 @@ const TOPICS = [
   'Situationships', 'Slow WiFi', 'Exams', 'Group chats', 'Customer service',
   'Food delivery', 'Neighbours', 'Siblings'
 ];
+// Winner's title comes from the badge their opponent gave them.
 const TITLES = {
-  suffering: 'Certified Most Suffering',
-  drama: 'Drama Royalty',
-  pettiness: 'Petty Champion',
-  funny: 'Comedic Sufferer',
-  validity: 'Rightfully Furious'
+  hilarious: 'Comedic Sufferer',
+  dramatic: 'Drama Royalty',
+  petty: 'Petty Champion',
+  valid: 'Rightfully Furious',
+  clown: 'Certified Clown 🤡'
 };
-// Highest possible total: 5 categories x 10, plus every bonus.
-const MAX_TOTAL = 50 + 3 + 3 + 2 + 1 + 5;
+// Scoring (out of 100):
+//   suffering rating from opponent: 10-50
+//   opponent votes that you suffered more: +30
+//   bonuses: CAPS rage +10, speed +5, "!!!" +5
+const VERDICT_POINTS = 30;
 
 // ---------- Text cleaning ----------
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -261,15 +267,15 @@ function startRate(room) {
 }
 
 function baseScore(room, p) {
-  const r = room.ratings[1 - p];
-  return CATEGORIES.reduce((sum, c) => sum + r[c], 0);
+  return room.ratings[1 - p].level * 10;
 }
 
 function startRebuttal(room) {
-  room.ratings = room.ratings.map((r) => r || Object.fromEntries(CATEGORIES.map((c) => [c, 5])));
+  room.ratings = room.ratings.map((r) => r || { level: 3, badge: null });
   startPhase(room, 'rebuttal', SECONDS.rebuttal, () => startVerdict(room), (i) => ({
     liveScores: [baseScore(room, 0), baseScore(room, 1)],
-    theirRant: room.rants[1 - i]
+    theirRant: room.rants[1 - i],
+    ratingForMe: room.ratings[1 - i]
   }));
 }
 
@@ -288,13 +294,10 @@ function bonusesFor(room, p) {
   const rant = room.rants[p] || '';
   const letters = rant.replace(/[^a-zA-Z]/g, '');
   const caps = letters.replace(/[^A-Z]/g, '').length;
-  if (letters.length >= 20 && caps / letters.length >= 0.5) list.push({ label: 'CAPS LOCK RAGE', pts: 3 });
-  const lit = (rant.match(/\bliterally\b/gi) || []).length;
-  if (lit >= 2) list.push({ label: `Said "literally" ${lit}×`, pts: Math.min(lit, 3) });
+  if (letters.length >= 20 && caps / letters.length >= 0.5) list.push({ label: 'CAPS rage', pts: 10 });
   const t = room.rantAt[p];
-  if (t !== null && t < room.rantMs / 2 && rant.length >= 40) list.push({ label: 'Speed ranter', pts: 2 });
-  if (/!{3,}/.test(rant)) list.push({ label: 'Excessive !!!', pts: 1 });
-  if (room.votes[1 - p] === p) list.push({ label: 'Opponent admitted defeat', pts: 5 });
+  if (t !== null && t < room.rantMs / 2 && rant.length >= 40) list.push({ label: 'Speed ranter', pts: 5 });
+  if (/!{3,}/.test(rant)) list.push({ label: '!!!', pts: 5 });
   return list;
 }
 
@@ -302,15 +305,19 @@ function finish(room) {
   clearTimeout(room.timer);
   room.phase = 'result';
   const players = [0, 1].map((p) => {
-    const ratings = room.ratings[1 - p];
-    const base = baseScore(room, p);
+    const rating = room.ratings[1 - p];
+    const suffering = baseScore(room, p);
+    const verdictPts = room.votes[1 - p] === p ? VERDICT_POINTS : 0;
     const bonuses = bonusesFor(room, p);
-    const total = base + bonuses.reduce((s, b) => s + b.pts, 0);
-    const best = CATEGORIES.reduce((a, c) => (ratings[c] > ratings[a] ? c : a), CATEGORIES[0]);
+    const bonusPts = bonuses.reduce((s, b) => s + b.pts, 0);
+    const total = Math.min(100, suffering + verdictPts + bonusPts);
     return {
-      name: room.names[p], ratings, base, bonuses, total,
-      misery: Math.min(100, Math.round((total / MAX_TOTAL) * 100)),
-      title: TITLES[best]
+      name: room.names[p],
+      level: rating.level,
+      badge: rating.badge,
+      suffering, verdictPts, bonuses, bonusPts, total,
+      misery: total,
+      title: TITLES[rating.badge] || (rating.level >= 4 ? 'Certified Most Suffering' : 'Brave Sufferer')
     };
   });
 
@@ -428,12 +435,13 @@ io.on('connection', (socket) => {
     D().reactions++;
   }));
 
-  socket.on('submit_rating', (scores) => inPhase(socket, ['rate'], (room, i) => {
-    if (room.ratings[i] !== null || !scores || typeof scores !== 'object') return;
-    room.ratings[i] = Object.fromEntries(CATEGORIES.map((c) => {
-      const n = Math.round(Number(scores[c]));
-      return [c, Number.isFinite(n) ? Math.min(10, Math.max(0, n)) : 5];
-    }));
+  socket.on('submit_rating', (data) => inPhase(socket, ['rate'], (room, i) => {
+    if (room.ratings[i] !== null || !data || typeof data !== 'object') return;
+    const level = Number(data.level);
+    room.ratings[i] = {
+      level: LEVELS.includes(level) ? level : 3,
+      badge: BADGES.includes(data.badge) ? data.badge : null
+    };
     room.players[1 - i].emit('opponent_done', { what: 'rating' });
     if (room.ratings.every((r) => r !== null)) startRebuttal(room);
   }));

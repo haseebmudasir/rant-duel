@@ -14,13 +14,21 @@
     'Situationships', 'Slow WiFi', 'Exams', 'Group chats', 'Customer service',
     'Food delivery', 'Neighbours', 'Siblings'
   ];
-  const CATS = [
-    { key: 'suffering', label: 'Suffering', emoji: '😩', hint: 'How bad was it really?' },
-    { key: 'drama', label: 'Drama', emoji: '🎭', hint: 'How theatrical was the telling?' },
-    { key: 'pettiness', label: 'Pettiness', emoji: '🤏', hint: 'Tiny problem, huge anger?' },
-    { key: 'funny', label: 'Funny', emoji: '😂', hint: 'Did it make you laugh?' },
-    { key: 'validity', label: 'Validity', emoji: '✅', hint: 'Is the anger justified?' }
+  const LEVELS = [
+    { level: 1, face: '😐', label: 'Mild' },
+    { level: 2, face: '😕', label: 'Annoying' },
+    { level: 3, face: '😣', label: 'Painful' },
+    { level: 4, face: '😭', label: 'Tragic' },
+    { level: 5, face: '💀', label: 'Destroyed' }
   ];
+  const BADGES = {
+    hilarious: '😂 Hilarious',
+    dramatic: '🎭 Dramatic',
+    petty: '🤏 Petty',
+    valid: '✅ Valid',
+    clown: '🤡 Clown behaviour'
+  };
+  const levelInfo = (n) => LEVELS.find((l) => l.level === n) || LEVELS[2];
   const REACTIONS = ['😭', '💀', '😂', '😤', '🤡', '🫡', '😱', '🙄'];
   const DUEL_SCREENS = ['rant', 'rate', 'rebuttal', 'verdict'];
 
@@ -82,7 +90,7 @@
   }
 
   function setScores(you, them) {
-    const max = 50;
+    const max = 100;
     $('#bar-you').style.width = Math.min(100, (you / max) * 100) + '%';
     $('#bar-them').style.width = Math.min(100, (them / max) * 100) + '%';
     $('#score-you').textContent = you;
@@ -168,22 +176,46 @@
   });
 
   // ---------- Round 2: rate ----------
-  function buildSliders() {
-    const box = $('#sliders');
-    box.replaceChildren();
-    CATS.forEach((c) => {
-      const row = el('div', 'slider');
-      const name = el('label', 'name', `${c.emoji} ${c.label}`);
-      name.htmlFor = 'sl-' + c.key;
-      const val = el('span', 'val', '5');
-      const hint = el('span', 'hint', c.hint);
-      const input = document.createElement('input');
-      Object.assign(input, { type: 'range', min: 0, max: 10, step: 1, value: 5, id: 'sl-' + c.key });
-      input.dataset.key = c.key;
-      input.addEventListener('input', () => { val.textContent = input.value; });
-      row.append(name, val, hint, input);
-      box.appendChild(row);
+  let pickedLevel = null;
+  let pickedBadge = null;
+
+  function updateJudgeButton() {
+    const btn = $('#rate-submit');
+    btn.disabled = !(pickedLevel && pickedBadge);
+    btn.textContent = btn.disabled ? 'Pick a level and a badge' : 'Lock it in 🔒';
+  }
+
+  function choiceButton(cls, content, onPick, group) {
+    const b = el('button', cls);
+    b.type = 'button';
+    b.setAttribute('role', 'radio');
+    b.setAttribute('aria-checked', 'false');
+    if (typeof content === 'string') b.textContent = content; else b.append(...content);
+    b.addEventListener('click', () => {
+      group.querySelectorAll('[role=radio]').forEach((x) => x.setAttribute('aria-checked', 'false'));
+      b.setAttribute('aria-checked', 'true');
+      onPick();
+      updateJudgeButton();
     });
+    return b;
+  }
+
+  function buildJudge() {
+    pickedLevel = null;
+    pickedBadge = null;
+    const levels = $('#levels');
+    const badges = $('#badges');
+    levels.replaceChildren();
+    badges.replaceChildren();
+    LEVELS.forEach((l) => {
+      levels.appendChild(choiceButton('level',
+        [el('span', 'face', l.face), el('span', 'lbl', l.label), el('span', 'pts', '+' + l.level * 10)],
+        () => { pickedLevel = l.level; }, levels));
+    });
+    Object.entries(BADGES).forEach(([key, label]) => {
+      badges.appendChild(choiceButton('badge-btn', label, () => { pickedBadge = key; }, badges));
+    });
+    updateJudgeButton();
   }
 
   function buildReactions(container) {
@@ -200,11 +232,12 @@
   buildReactions($('#reaction-bar-2'));
 
   $('#rate-submit').addEventListener('click', () => {
-    const scores = {};
-    $$('#sliders input').forEach((i) => { scores[i.dataset.key] = Number(i.value); i.disabled = true; });
-    socket.emit('submit_rating', scores);
+    if (!pickedLevel || !pickedBadge) return;
+    socket.emit('submit_rating', { level: pickedLevel, badge: pickedBadge });
+    $$('#levels button, #badges button').forEach((b) => { b.disabled = true; });
     $('#rate-submit').disabled = true;
-    $('#rate-status').textContent = 'Scores locked. Waiting for them to judge you…';
+    $('#rate-submit').textContent = 'Locked 🔒';
+    $('#rate-status').textContent = 'Judgement locked. Waiting for them to judge you…';
   });
 
   // ---------- Round 3: rebuttal ----------
@@ -235,33 +268,27 @@
     card.append(el('div', 'sc-head', '🥊 RANT DUEL · OFFICIAL RESULT'), el('div', 'sc-topic', 'Topic: ' + res.topic));
 
     const table = el('table', 'sc-table');
+    const addRow = (cls, label, a, b) => {
+      const tr = el('tr', cls);
+      tr.append(el('td', 'cat', label), el('td', 'you', a), el('td', 'them', b));
+      table.appendChild(tr);
+      return tr;
+    };
     const head = el('tr');
     head.append(el('th'), el('th', 'you', you.name), el('th', 'them', them.name));
     table.appendChild(head);
-    CATS.forEach((c) => {
-      const tr = el('tr');
-      tr.append(el('td', 'cat', `${c.emoji} ${c.label}`), el('td', 'you', String(you.ratings[c.key])), el('td', 'them', String(them.ratings[c.key])));
-      table.appendChild(tr);
-    });
-    const bonusText = (p) => p.bonuses.length ? p.bonuses.map((b) => `+${b.pts} ${b.label}`).join('\n') : '–';
-    const bonus = el('tr', 'bonus');
-    const bt1 = el('td', 'you', bonusText(you));
-    const bt2 = el('td', 'them', bonusText(them));
-    [bt1, bt2].forEach((t) => { t.style.whiteSpace = 'pre-line'; });
-    bonus.append(el('td', 'cat', '⚡ Bonuses'), bt1, bt2);
-    table.appendChild(bonus);
-    const total = el('tr', 'total');
-    total.append(el('td', 'cat', 'TOTAL'), el('td', 'you', String(you.total)), el('td', 'them', String(them.total)));
-    table.appendChild(total);
+    addRow('', '😭 Suffering', `${levelInfo(you.level).face} ${you.suffering}`, `${levelInfo(them.level).face} ${them.suffering}`);
+    addRow('', '🗳️ Verdict vote', you.verdictPts ? '+' + you.verdictPts : '0', them.verdictPts ? '+' + them.verdictPts : '0');
+    const bonusText = (p) => p.bonuses.length ? p.bonuses.map((b) => `+${b.pts} ${b.label}`).join('\n') : '0';
+    const bonus = addRow('', '⚡ Bonuses', bonusText(you), bonusText(them));
+    bonus.querySelectorAll('td.you, td.them').forEach((t) => { t.style.whiteSpace = 'pre-line'; });
+    addRow('total', 'TOTAL', String(you.total), String(them.total));
     card.appendChild(table);
 
-    const misery = el('div', 'misery');
-    [[you, 'you'], [them, 'them']].forEach(([p, cls]) => {
-      const d = el('div', cls);
-      d.append(el('div', 'num', p.misery + '/100'), el('small', null, 'Misery index'));
-      misery.appendChild(d);
-    });
-    card.appendChild(misery);
+    const badges = el('p', 'sc-badge');
+    const name = (p) => el('b', null, p.name);
+    badges.append(name(you), ' got ', el('b', null, BADGES[you.badge] || '–'), ' · ', name(them), ' got ', el('b', null, BADGES[them.badge] || '–'));
+    card.appendChild(badges);
 
     const win = el('div', 'sc-winner');
     if (res.winner === null) {
@@ -375,14 +402,25 @@
       case 'rate':
         $('#rate-my-rant').textContent = p.myRant;
         $('#rate-their-rant').textContent = p.theirRant;
-        buildSliders();
-        $('#rate-submit').disabled = false;
+        buildJudge();
         $('#rate-status').textContent = '';
         show('rate');
         startTimer(p.seconds);
         break;
       case 'rebuttal':
         setScores(p.liveScores[me], p.liveScores[1 - me]);
+        {
+          const r = p.ratingForMe || { level: 3, badge: null };
+          const info = levelInfo(r.level);
+          const box = $('#rating-reveal');
+          box.replaceChildren(
+            el('span', 'face', info.face),
+            document.createTextNode(`${names[1 - me]} rated your suffering `),
+            el('b', null, `${info.label} (+${r.level * 10})`),
+            document.createTextNode(r.badge ? ' and called your rant ' : ''),
+            r.badge ? el('b', null, BADGES[r.badge]) : document.createTextNode('')
+          );
+        }
         $('#reb-their-rant').textContent = p.theirRant;
         rebInput.value = '';
         rebInput.disabled = false;

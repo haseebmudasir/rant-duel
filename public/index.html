@@ -21,7 +21,7 @@
   <header class="hud" id="hud" hidden>
     <div class="hud-row">
       <div class="hud-player you"><span class="tag">YOU</span><span id="hud-you"></span></div>
-      <div class="hud-timer" id="timer">2:00</div>
+      <div class="hud-timer" id="timer">3:00</div>
       <div class="hud-player them"><span id="hud-them"></span><span class="tag">THEM</span></div>
     </div>
     <div class="scorebar">
@@ -73,10 +73,10 @@
     <details class="card how">
       <summary>How it works</summary>
       <ol>
-        <li><b>Rant</b>: 2 minutes to vent about the topic. Your opponent does the same.</li>
-        <li><b>Rate</b>: read their rant and score it on suffering, drama, pettiness, funny and validity.</li>
+        <li><b>Rant</b>: 3 minutes to vent about the topic. Your opponent does the same.</li>
+        <li><b>Judge</b>: read their rant, tap how much they suffered, and give it a badge.</li>
         <li><b>Rebuttal</b>: one comeback. "You think THAT'S bad?"</li>
-        <li><b>Verdict</b>: vote on who suffered more. Bonus points for CAPS rage, speed and making them admit defeat.</li>
+        <li><b>Verdict</b>: vote on who suffered more. If they admit you had it worse, you get +30.</li>
         <li><b>Scorecard</b>: get your official result to share. Then chat if you both want to.</li>
       </ol>
     </details>
@@ -118,11 +118,14 @@
       <div class="rant-card you"><span class="who">Your rant</span><p id="rate-my-rant"></p></div>
       <div class="rant-card them"><span class="who">Their rant</span><p id="rate-their-rant"></p></div>
     </div>
+    <p class="muted small center-text">React while you read. They'll see it live 👇</p>
     <div class="reactions" id="reaction-bar" aria-label="Send a reaction"></div>
-    <div class="card">
-      <h3>Score their rant</h3>
-      <div id="sliders"></div>
-      <button class="btn big" id="rate-submit">Lock in scores</button>
+    <div class="card judge">
+      <h3>How much did they suffer?</h3>
+      <div class="levels" id="levels" role="radiogroup" aria-label="Suffering level"></div>
+      <h3>Give their rant a badge</h3>
+      <div class="badges" id="badges" role="radiogroup" aria-label="Badge"></div>
+      <button class="btn big" id="rate-submit" disabled>Pick a level and a badge</button>
       <p class="status" id="rate-status"></p>
     </div>
   </section>
@@ -130,6 +133,7 @@
   <!-- Round 3: rebuttal -->
   <section class="screen" id="screen-rebuttal" hidden>
     <p class="round">ROUND 3 · THE REBUTTAL</p>
+    <div class="verdict-reveal" id="rating-reveal"></div>
     <div class="rant-card them"><span class="who">They said</span><p id="reb-their-rant"></p></div>
     <h2>Your comeback</h2>
     <textarea id="reb-input" class="short" maxlength="200" placeholder="You think THAT'S bad? Listen…"></textarea>
@@ -151,7 +155,7 @@
       <button class="btn vote you" data-vote="me">😩 I did</button>
       <button class="btn vote them" data-vote="them">🫡 They did</button>
     </div>
-    <p class="muted center-text small">Admitting they had it worse gives them +5. Both voting for yourselves = petty draw.</p>
+    <p class="muted center-text small">Saying "they did" gives them +30. Both voting for yourselves = petty draw 🤡</p>
     <p class="status" id="vote-status"></p>
   </section>
 

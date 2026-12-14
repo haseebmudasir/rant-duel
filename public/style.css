@@ -163,11 +163,6 @@ textarea.short { min-height: 110px; }
 .rant-card .who { font-size: .75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
 .rant-card p { margin: 6px 0 0; white-space: pre-wrap; word-break: break-word; }
 
-.slider { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 4px 12px; margin: 14px 0; }
-.slider .name { font-weight: 500; }
-.slider .hint { grid-column: 1 / -1; color: var(--muted); font-size: .8rem; margin-top: -4px; }
-.slider .val { font-family: var(--display); color: var(--them); font-size: 1.2rem; min-width: 2ch; text-align: right; }
-.slider input { grid-column: 1 / -1; padding: 0; accent-color: var(--them); background: none; border: 0; }
 
 .reactions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 4px 0 8px; }
 .reactions button { font-size: 1.5rem; background: var(--panel); border: 1px solid var(--line); border-radius: 50%; width: 48px; height: 48px; cursor: pointer; transition: transform .1s; }
@@ -177,6 +172,29 @@ textarea.short { min-height: 110px; }
 .btn.vote { font-family: var(--display); font-size: 1.2rem; padding: 22px 10px; }
 .btn.vote.them { background: var(--them); color: #fff; }
 .btn.vote.picked { outline: 3px solid var(--text); outline-offset: 3px; }
+
+/* Round 2: judge */
+.judge h3 { margin-top: 4px; }
+.levels { display: grid; grid-template-columns: repeat(5, 1fr); gap: 8px; margin: 8px 0 20px; }
+.level, .badge-btn {
+  font: inherit; color: var(--text); background: var(--panel-2);
+  border: 2px solid var(--line); border-radius: 12px; cursor: pointer;
+  transition: transform .1s, border-color .15s, background .15s;
+}
+.level { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 4px; }
+.level .face { font-size: 2rem; line-height: 1; }
+.level .lbl { font-size: .72rem; color: var(--muted); text-align: center; }
+.level .pts { font-family: var(--display); font-size: .8rem; color: var(--them); }
+.level:hover, .badge-btn:hover { transform: translateY(-2px); }
+.level[aria-checked="true"] { border-color: var(--them); background: rgba(255, 62, 127, .15); transform: scale(1.05); }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.badge-btn { padding: 10px 14px; font-weight: 500; }
+.badge-btn[aria-checked="true"] { border-color: var(--you); background: rgba(255, 210, 63, .15); }
+.verdict-reveal { background: var(--panel); border: 2px solid var(--you); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; text-align: center; animation: pop .4s cubic-bezier(.2, 1.6, .4, 1); }
+.verdict-reveal .face { font-size: 2.4rem; display: block; }
+.verdict-reveal b { color: var(--you); }
+@keyframes pop { from { transform: scale(.7); opacity: 0; } }
+@media (max-width: 560px) { .level .lbl { font-size: .62rem; } .level .face { font-size: 1.6rem; } }
 
 /* Floating reactions */
 #reactions-layer { position: fixed; inset: 0; pointer-events: none; z-index: 50; overflow: hidden; }
@@ -206,6 +224,8 @@ textarea.short { min-height: 110px; }
 .sc-table td.cat { text-align: left; color: var(--text); white-space: nowrap; }
 .sc-table tr.total td { font-family: var(--display); font-size: 1.4rem; border-bottom: 0; padding-top: 12px; }
 .sc-table tr.bonus td { font-size: .8rem; color: var(--muted); }
+.sc-badge { text-align: center; color: var(--muted); font-size: .9rem; margin: 10px 0 0; }
+.sc-badge b { color: var(--text); }
 .misery { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 10px 0 6px; text-align: center; }
 .misery .num { font-family: var(--display); font-size: 2.2rem; }
 .misery .you .num { color: var(--you); }
