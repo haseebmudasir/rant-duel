@@ -83,6 +83,7 @@
       <button class="btn big" type="submit" data-track="find_duel">🥊 Find a duel</button>
     </form>
     <div class="card record" id="record"></div>
+    <button class="btn ghost support-btn" type="button" data-open-support data-track="support_open_home">☕ Support Rant Duel</button>
     <details class="card how">
       <summary data-track="how_it_works">How it works</summary>
       <ol>
@@ -152,6 +153,7 @@
       <button class="btn ghost" id="download-btn">Download image</button>
       <button class="btn ghost wide" id="again-btn">🥊 New duel</button>
     </div>
+    <button class="btn ghost support-btn" type="button" data-open-support data-track="support_open_result">☕ Enjoyed it? Support Rant Duel</button>
     <p class="center-text"><button class="link-btn danger" data-action="report" data-track="report_open">🚩 Report this person</button></p>
   </section>
 
@@ -182,6 +184,29 @@
   </section>
 
   <div id="reactions-layer" aria-hidden="true"></div>
+
+  <!-- Support modal -->
+  <div class="modal" id="support-modal" hidden>
+    <div class="card support-card" role="dialog" aria-modal="true" aria-labelledby="support-title">
+      <button class="link-btn close-x" type="button" id="support-close" aria-label="Close">✕</button>
+      <h3 id="support-title">Keep the arena running 🥊</h3>
+      <p class="muted small">Rant Duel is free, with no ads during duels. Support pays for the server and the domain.</p>
+      <div class="support-options" id="support-options">
+        <section class="support-opt" id="support-pk">
+          <h4>🇵🇰 Pay from Pakistan</h4>
+          <img src="/support-qr.jpg" alt="Bank QR code for supporting Rant Duel" class="support-qr" width="220" height="220">
+          <p class="muted small">Scan with your banking app (Raast QR). On your phone? Save the QR and choose "scan from gallery" in your banking app.</p>
+          <a class="btn ghost" href="/support-qr.jpg" download="rant-duel-support-qr.jpg" data-track="support_qr_save">Save QR image</a>
+        </section>
+        <section class="support-opt" id="support-intl">
+          <h4>🌍 Pay from abroad</h4>
+          <p class="muted small">Support on Patreon with any card. Monthly, cancel anytime.</p>
+          <a class="btn patreon-btn" href="https://patreon.com/rantduel" target="_blank" rel="noopener" data-track="support_patreon">Support on Patreon</a>
+        </section>
+      </div>
+      <p class="muted small center-text" style="margin:14px 0 0">Thank you. Every chai keeps a stranger's rant alive 💛</p>
+    </div>
+  </div>
 
   <!-- Report modal -->
   <div class="modal" id="report-modal" hidden>

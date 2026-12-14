@@ -424,6 +424,17 @@
   });
   $('#chat-leave').addEventListener('click', () => { socket.emit('leave'); goHome(); });
 
+  // ---------- Support ----------
+  // People in Pakistan see the bank QR first; everyone else sees Patreon first.
+  if (!IN_PAKISTAN) $('#support-options').prepend($('#support-intl'));
+  $$('[data-open-support]').forEach((b) => b.addEventListener('click', () => {
+    $('#support-modal').hidden = false;
+    $('#support-close').focus();
+  }));
+  $('#support-close').addEventListener('click', () => { $('#support-modal').hidden = true; });
+  $('#support-modal').addEventListener('click', (e) => { if (e.target.id === 'support-modal') $('#support-modal').hidden = true; });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') $('#support-modal').hidden = true; });
+
   // ---------- Report ----------
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-action]');
