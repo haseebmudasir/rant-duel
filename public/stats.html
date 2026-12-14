@@ -212,8 +212,7 @@
     });
 
     rows($('#dropoff'), [
-      ['VS screen', t.abandonedIn.vs], ['Rant', t.abandonedIn.rant], ['Rate', t.abandonedIn.rate],
-      ['Rebuttal', t.abandonedIn.rebuttal], ['Verdict', t.abandonedIn.verdict]
+      ['VS screen', t.abandonedIn.vs || 0], ['Rant', t.abandonedIn.rant || 0], ['Judgement', t.abandonedIn.judge || 0]
     ]);
     rows($('#topics'), t.topTopics.map((x) => [x.topic, x.count]), true);
     rows($('#verdicts'), [

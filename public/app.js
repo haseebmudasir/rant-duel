@@ -30,7 +30,7 @@
   };
   const levelInfo = (n) => LEVELS.find((l) => l.level === n) || LEVELS[2];
   const REACTIONS = ['😭', '💀', '😂', '😤', '🤡', '🫡', '😱', '🙄'];
-  const DUEL_SCREENS = ['rant', 'rate', 'rebuttal', 'verdict'];
+  const DUEL_SCREENS = ['rant', 'rate'];
 
   // localStorage can be unavailable (private mode etc.), so wrap it.
   const store = {
@@ -87,14 +87,6 @@
     f.style.left = (10 + Math.random() * 80) + '%';
     $('#reactions-layer').appendChild(f);
     setTimeout(() => f.remove(), 2500);
-  }
-
-  function setScores(you, them) {
-    const max = 100;
-    $('#bar-you').style.width = Math.min(100, (you / max) * 100) + '%';
-    $('#bar-them').style.width = Math.min(100, (them / max) * 100) + '%';
-    $('#score-you').textContent = you;
-    $('#score-them').textContent = them;
   }
 
   // ---------- Record ----------
@@ -178,12 +170,22 @@
   // ---------- Round 2: rate ----------
   let pickedLevel = null;
   let pickedBadge = null;
+  let pickedVote = null;
 
   function updateJudgeButton() {
     const btn = $('#rate-submit');
-    btn.disabled = !(pickedLevel && pickedBadge);
-    btn.textContent = btn.disabled ? 'Pick a level and a badge' : 'Lock it in 🔒';
+    const missing = [!pickedLevel && 'a level', !pickedBadge && 'a badge', !pickedVote && 'a vote'].filter(Boolean);
+    btn.disabled = missing.length > 0;
+    btn.textContent = btn.disabled ? 'Pick ' + missing.join(', ').replace(/, ([^,]*)$/, ' and $1') : 'Lock in my judgement 🔒';
   }
+
+  $$('#votes [data-vote]').forEach((b) => b.addEventListener('click', () => {
+    if (b.disabled) return;
+    $$('#votes [data-vote]').forEach((x) => x.setAttribute('aria-checked', 'false'));
+    b.setAttribute('aria-checked', 'true');
+    pickedVote = b.dataset.vote;
+    updateJudgeButton();
+  }));
 
   function choiceButton(cls, content, onPick, group) {
     const b = el('button', cls);
@@ -203,6 +205,8 @@
   function buildJudge() {
     pickedLevel = null;
     pickedBadge = null;
+    pickedVote = null;
+    $$('#votes [data-vote]').forEach((x) => { x.disabled = false; x.setAttribute('aria-checked', 'false'); });
     const levels = $('#levels');
     const badges = $('#badges');
     levels.replaceChildren();
@@ -229,35 +233,15 @@
     });
   }
   buildReactions($('#reaction-bar'));
-  buildReactions($('#reaction-bar-2'));
 
   $('#rate-submit').addEventListener('click', () => {
-    if (!pickedLevel || !pickedBadge) return;
-    socket.emit('submit_rating', { level: pickedLevel, badge: pickedBadge });
-    $$('#levels button, #badges button').forEach((b) => { b.disabled = true; });
+    if (!pickedLevel || !pickedBadge || !pickedVote) return;
+    socket.emit('submit_judgement', { level: pickedLevel, badge: pickedBadge, vote: pickedVote });
+    $$('#levels button, #badges button, #votes button').forEach((b) => { b.disabled = true; });
     $('#rate-submit').disabled = true;
     $('#rate-submit').textContent = 'Locked 🔒';
     $('#rate-status').textContent = 'Judgement locked. Waiting for them to judge you…';
   });
-
-  // ---------- Round 3: rebuttal ----------
-  const rebInput = $('#reb-input');
-  rebInput.addEventListener('input', () => { $('#reb-count').textContent = rebInput.value.length + '/200'; });
-  $('#reb-submit').addEventListener('click', () => {
-    if (!rebInput.value.trim()) { rebInput.focus(); return; }
-    socket.emit('submit_rebuttal', rebInput.value);
-    rebInput.disabled = true;
-    $('#reb-submit').disabled = true;
-    $('#reb-status').textContent = 'Comeback fired. Waiting for theirs…';
-  });
-
-  // ---------- Verdict ----------
-  $$('[data-vote]').forEach((b) => b.addEventListener('click', () => {
-    socket.emit('vote', b.dataset.vote);
-    $$('[data-vote]').forEach((x) => { x.disabled = true; });
-    b.classList.add('picked');
-    $('#vote-status').textContent = 'Vote cast. Waiting for their verdict…';
-  }));
 
   // ---------- Result ----------
   function renderScorecard(res) {
@@ -381,9 +365,6 @@
     $('#hud-you').textContent = names[me];
     $('#hud-them').textContent = names[1 - me];
     $('#chat-them').textContent = names[1 - me];
-    setScores(0, 0);
-    $('#score-you').textContent = '–';
-    $('#score-them').textContent = '–';
     show('vs');
   });
 
@@ -399,43 +380,12 @@
         rantInput.focus();
         startTimer(p.seconds);
         break;
-      case 'rate':
+      case 'judge':
         $('#rate-my-rant').textContent = p.myRant;
         $('#rate-their-rant').textContent = p.theirRant;
         buildJudge();
         $('#rate-status').textContent = '';
         show('rate');
-        startTimer(p.seconds);
-        break;
-      case 'rebuttal':
-        setScores(p.liveScores[me], p.liveScores[1 - me]);
-        {
-          const r = p.ratingForMe || { level: 3, badge: null };
-          const info = levelInfo(r.level);
-          const box = $('#rating-reveal');
-          box.replaceChildren(
-            el('span', 'face', info.face),
-            document.createTextNode(`${names[1 - me]} rated your suffering `),
-            el('b', null, `${info.label} (+${r.level * 10})`),
-            document.createTextNode(r.badge ? ' and called your rant ' : ''),
-            r.badge ? el('b', null, BADGES[r.badge]) : document.createTextNode('')
-          );
-        }
-        $('#reb-their-rant').textContent = p.theirRant;
-        rebInput.value = '';
-        rebInput.disabled = false;
-        $('#reb-count').textContent = '0/200';
-        $('#reb-submit').disabled = false;
-        $('#reb-status').textContent = '';
-        show('rebuttal');
-        startTimer(p.seconds);
-        break;
-      case 'verdict':
-        $('#ver-my-reb').textContent = p.myRebuttal;
-        $('#ver-their-reb').textContent = p.theirRebuttal;
-        $$('[data-vote]').forEach((x) => { x.disabled = false; x.classList.remove('picked'); });
-        $('#vote-status').textContent = '';
-        show('verdict');
         startTimer(p.seconds);
         break;
       case 'chat':
@@ -452,15 +402,12 @@
   socket.on('opponent_done', ({ what }) => {
     const msgs = {
       rant: ['#rant-status', `👀 ${names[1 - me]} finished their rant.`],
-      rating: ['#rate-status', `⚖️ ${names[1 - me]} has scored you.`],
-      rebuttal: ['#reb-status', `🔥 ${names[1 - me]} fired their comeback.`],
-      vote: ['#vote-status', `🗳️ ${names[1 - me]} has voted.`]
+      judgement: ['#rate-status', `⚖️ ${names[1 - me]} has judged you. Your turn!`]
     };
     const m = msgs[what];
     if (!m) return;
     const status = $(m[0]);
-    if (!status.textContent || status.textContent.startsWith('👀') || status.textContent.startsWith('⚖️') ||
-        status.textContent.startsWith('🔥') || status.textContent.startsWith('🗳️')) status.textContent = m[1];
+    if (!status.textContent || status.textContent.startsWith('👀') || status.textContent.startsWith('⚖️')) status.textContent = m[1];
   });
 
   socket.on('reaction', floatEmoji);

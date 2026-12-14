@@ -171,7 +171,9 @@ textarea.short { min-height: 110px; }
 .vote-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 .btn.vote { font-family: var(--display); font-size: 1.2rem; padding: 22px 10px; }
 .btn.vote.them { background: var(--them); color: #fff; }
-.btn.vote.picked { outline: 3px solid var(--text); outline-offset: 3px; }
+.btn.vote { font-size: 1.05rem; padding: 16px 10px; margin: 8px 0 8px; }
+.btn.vote[aria-checked="true"] { outline: 3px solid var(--text); outline-offset: 3px; }
+.btn.vote[aria-checked="false"] { opacity: .85; }
 
 /* Round 2: judge */
 .judge h3 { margin-top: 4px; }
@@ -187,7 +189,7 @@ textarea.short { min-height: 110px; }
 .level .pts { font-family: var(--display); font-size: .8rem; color: var(--them); }
 .level:hover, .badge-btn:hover { transform: translateY(-2px); }
 .level[aria-checked="true"] { border-color: var(--them); background: rgba(255, 62, 127, .15); transform: scale(1.05); }
-.badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 4px; }
+.badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0 20px; }
 .badge-btn { padding: 10px 14px; font-weight: 500; }
 .badge-btn[aria-checked="true"] { border-color: var(--you); background: rgba(255, 210, 63, .15); }
 .verdict-reveal { background: var(--panel); border: 2px solid var(--you); border-radius: var(--radius); padding: 14px; margin-bottom: 14px; text-align: center; animation: pop .4s cubic-bezier(.2, 1.6, .4, 1); }

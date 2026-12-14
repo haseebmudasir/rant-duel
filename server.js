@@ -28,9 +28,9 @@ app.use('/vendor', express.static(path.join(__dirname, 'node_modules/html2canvas
 app.get('/health', (req, res) => res.send('ok'));
 
 // ---------- Settings ----------
-const SECONDS = { vs: 4, rant: 180, rate: 45, rebuttal: 60, verdict: 30, chat: 300 };
-const LIMITS = { name: 16, rant: 600, rebuttal: 200, chat: 300, reason: 60 };
-// Round 2: each player taps a suffering level (1-5) and gives the other's rant a badge.
+const SECONDS = { vs: 4, rant: 180, judge: 60, chat: 300 };
+const LIMITS = { name: 16, rant: 600, chat: 300, reason: 60 };
+// Judgement: each player taps a suffering level (1-5), gives the other's rant a badge, and votes.
 const LEVELS = [1, 2, 3, 4, 5]; // worth 10, 20, 30, 40, 50 points
 const BADGES = ['hilarious', 'dramatic', 'petty', 'valid', 'clown'];
 const REACTIONS = ['😭', '💀', '😂', '😤', '🤡', '🫡', '😱', '🙄'];
@@ -99,14 +99,14 @@ function broadcastStats() {
 setInterval(broadcastStats, 10000);
 
 // ---------- Analytics (kept in memory, last 7 days) ----------
-const DUEL_PHASES = ['vs', 'rant', 'rate', 'rebuttal', 'verdict'];
+const DUEL_PHASES = ['vs', 'rant', 'judge'];
 const serverStartedAt = Date.now();
 function freshDay() {
   return {
     day: today(),
     searches: 0, cancelledSearches: 0, waitMsTotal: 0, waitCount: 0,
     duelsStarted: 0, duelsFinished: 0, durationMsTotal: 0,
-    abandoned: 0, abandonedIn: { vs: 0, rant: 0, rate: 0, rebuttal: 0, verdict: 0 },
+    abandoned: 0, abandonedIn: { vs: 0, rant: 0, judge: 0 },
     topics: {},
     miseryTotal: 0, miseryCount: 0, maxMisery: 0,
     verdicts: { decisive: 0, draw: 0, petty: 0, wholesome: 0, unanimous: 0, noVotes: 0 },
@@ -218,7 +218,6 @@ function createRoom(a, b) {
     rants: [null, null],
     rantAt: [null, null],
     ratings: [null, null], // ratings[i] = what player i gave their opponent
-    rebuttals: [null, null],
     votes: [null, null], // votes[i] = index of who player i says suffered more
     chatWant: [false, false],
     lastMsg: [0, 0],
@@ -255,12 +254,12 @@ function startPhase(room, phase, secs, onEnd, payload) {
 }
 
 function startRant(room) {
-  room.rantMs = startPhase(room, 'rant', SECONDS.rant, () => startRate(room));
+  room.rantMs = startPhase(room, 'rant', SECONDS.rant, () => startJudge(room));
 }
 
-function startRate(room) {
+function startJudge(room) {
   room.rants = room.rants.map((r) => r || '(ran out of time… the rage was too strong to type)');
-  startPhase(room, 'rate', SECONDS.rate, () => startRebuttal(room), (i) => ({
+  startPhase(room, 'judge', SECONDS.judge, () => finish(room), (i) => ({
     myRant: room.rants[i],
     theirRant: room.rants[1 - i]
   }));
@@ -268,25 +267,6 @@ function startRate(room) {
 
 function baseScore(room, p) {
   return room.ratings[1 - p].level * 10;
-}
-
-function startRebuttal(room) {
-  room.ratings = room.ratings.map((r) => r || { level: 3, badge: null });
-  startPhase(room, 'rebuttal', SECONDS.rebuttal, () => startVerdict(room), (i) => ({
-    liveScores: [baseScore(room, 0), baseScore(room, 1)],
-    theirRant: room.rants[1 - i],
-    ratingForMe: room.ratings[1 - i]
-  }));
-}
-
-function startVerdict(room) {
-  room.rebuttals = room.rebuttals.map((r) => r || '(…left speechless)');
-  startPhase(room, 'verdict', SECONDS.verdict, () => finish(room), (i) => ({
-    myRant: room.rants[i],
-    theirRant: room.rants[1 - i],
-    myRebuttal: room.rebuttals[i],
-    theirRebuttal: room.rebuttals[1 - i]
-  }));
 }
 
 function bonusesFor(room, p) {
@@ -304,6 +284,7 @@ function bonusesFor(room, p) {
 function finish(room) {
   clearTimeout(room.timer);
   room.phase = 'result';
+  room.ratings = room.ratings.map((r) => r || { level: 3, badge: null });
   const players = [0, 1].map((p) => {
     const rating = room.ratings[1 - p];
     const suffering = baseScore(room, p);
@@ -426,38 +407,25 @@ io.on('connection', (socket) => {
     room.rants[i] = clean(text, LIMITS.rant) || '(was too angry to type anything)';
     room.rantAt[i] = Date.now() - room.phaseStarted;
     room.players[1 - i].emit('opponent_done', { what: 'rant' });
-    if (room.rants.every((r) => r !== null)) startRate(room);
+    if (room.rants.every((r) => r !== null)) startJudge(room);
   }));
 
-  socket.on('react', (emoji) => inPhase(socket, ['rate', 'rebuttal', 'verdict'], (room, i) => {
+  socket.on('react', (emoji) => inPhase(socket, ['judge'], (room, i) => {
     if (!REACTIONS.includes(emoji) || tooFast(room, i, 700)) return;
     room.players[1 - i].emit('reaction', emoji);
     D().reactions++;
   }));
 
-  socket.on('submit_rating', (data) => inPhase(socket, ['rate'], (room, i) => {
+  socket.on('submit_judgement', (data) => inPhase(socket, ['judge'], (room, i) => {
     if (room.ratings[i] !== null || !data || typeof data !== 'object') return;
     const level = Number(data.level);
     room.ratings[i] = {
       level: LEVELS.includes(level) ? level : 3,
       badge: BADGES.includes(data.badge) ? data.badge : null
     };
-    room.players[1 - i].emit('opponent_done', { what: 'rating' });
-    if (room.ratings.every((r) => r !== null)) startRebuttal(room);
-  }));
-
-  socket.on('submit_rebuttal', (text) => inPhase(socket, ['rebuttal'], (room, i) => {
-    if (room.rebuttals[i] !== null) return;
-    room.rebuttals[i] = clean(text, LIMITS.rebuttal) || '(…left speechless)';
-    room.players[1 - i].emit('opponent_done', { what: 'rebuttal' });
-    if (room.rebuttals.every((r) => r !== null)) startVerdict(room);
-  }));
-
-  socket.on('vote', (choice) => inPhase(socket, ['verdict'], (room, i) => {
-    if (room.votes[i] !== null || (choice !== 'me' && choice !== 'them')) return;
-    room.votes[i] = choice === 'me' ? i : 1 - i;
-    room.players[1 - i].emit('opponent_done', { what: 'vote' });
-    if (room.votes.every((v) => v !== null)) finish(room);
+    if (data.vote === 'me' || data.vote === 'them') room.votes[i] = data.vote === 'me' ? i : 1 - i;
+    room.players[1 - i].emit('opponent_done', { what: 'judgement' });
+    if (room.ratings.every((r) => r !== null)) finish(room);
   }));
 
   socket.on('want_chat', () => inPhase(socket, ['result'], (room, i) => {
@@ -486,8 +454,7 @@ io.on('connection', (socket) => {
       reported: room.names[1 - i],
       reportedIp: otherIp,
       topic: room.topic,
-      rant: room.rants[1 - i],
-      rebuttal: room.rebuttals[1 - i]
+      rant: room.rants[1 - i]
     }));
     const reporters = reportsByIp.get(otherIp) || new Set();
     reporters.add(ip);
