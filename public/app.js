@@ -154,7 +154,9 @@
     lastSearch = search;
     if (!socket.connected) socket.connect();
     socket.emit('find_duel', search);
-    $('#search-title').textContent = 'Looking for someone who\'s also suffering…';
+    $('#search-title').textContent = search.topic
+      ? `Finding someone to rant about "${search.topic}"…`
+      : 'Looking for someone who\'s also suffering…';
     show('search');
   }
 
@@ -174,6 +176,34 @@
   $('#cancel-search').addEventListener('click', () => { socket.emit('cancel_search'); goHome(); });
   $('#ended-home').addEventListener('click', goHome);
   $('#ended-again').addEventListener('click', () => { if (lastSearch) findDuel(lastSearch); else goHome(); });
+
+  // ---------- Custom topic slider ----------
+  function renderTopics(feed) {
+    const box = $('#topic-chips');
+    box.replaceChildren();
+    const items = feed.live.map((x) => ({ topic: x.topic, live: true, meta: x.waiting === 1 ? '1 waiting now' : `${x.waiting} waiting now` }))
+      .concat(feed.recent.map((x) => ({ topic: x.topic, live: false, meta: x.count === 1 ? 'used once today' : `used ${x.count}× today` })));
+    $('#topic-slider').hidden = items.length === 0;
+    items.forEach((it) => {
+      const b = el('button', 'chip' + (it.live ? ' live' : ''));
+      b.type = 'button';
+      b.title = it.topic;
+      b.append(el('span', 't', it.topic), el('span', 'm', it.meta));
+      b.addEventListener('click', () => {
+        const name = $('#name-input').value.trim();
+        if (!name) {
+          $('#slider-hint').textContent = 'Type your fighter name first 👇';
+          $('#name-input').focus();
+          return;
+        }
+        $('#slider-hint').textContent = '';
+        store.set('rd_name', name);
+        findDuel({ name, topic: it.topic, strict: it.live });
+      });
+      box.appendChild(b);
+    });
+  }
+  socket.on('topics', renderTopics);
 
   // Skip: drop this opponent and look for a new one right away.
   $('#skip-btn').addEventListener('click', () => {

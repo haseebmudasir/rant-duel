@@ -80,7 +80,7 @@ function clean(input, max) {
 }
 
 // ---------- State ----------
-let waiting = null;
+const waitingList = []; // sockets waiting for a match, oldest first
 const rooms = new Map();
 const reportsByIp = new Map(); // reported IP -> Set of reporter IPs
 const bannedIps = new Set();
@@ -173,13 +173,17 @@ function snapshot() {
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
     live: {
       online: io.engine.clientsCount,
-      searching: waiting && waiting.connected ? 1 : 0,
+      searching: waitingList.length,
       duelsInProgress: inDuel,
       onResultScreen: inResult,
       chatsInProgress: inChat
     },
     today: summarize(D()),
-    history
+    history,
+    customTopics: [...recentCustom.entries()]
+      .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
+      .slice(0, 50)
+      .map(([k, v]) => ({ topic: v.topic, count: v.count, lastUsed: v.lastUsed, hidden: hiddenTopics.has(k) }))
   };
 }
 
@@ -191,32 +195,93 @@ function keyMatches(given) {
   return crypto.timingSafeEqual(a, b);
 }
 app.get('/stats', (req, res) => res.sendFile(path.join(__dirname, 'public', 'stats.html')));
-app.get('/api/stats', (req, res) => {
+// Checks the stats key; sends the error itself and returns false when it's wrong.
+function requireKey(req, res) {
   res.set('Cache-Control', 'no-store');
-  if (!STATS_KEY) return res.status(503).json({ error: 'The stats page is off. Set STATS_KEY on the server to turn it on.' });
+  if (!STATS_KEY) { res.status(503).json({ error: 'The stats page is off. Set STATS_KEY on the server to turn it on.' }); return false; }
   const ip = String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
   const f = failedLogins.get(ip);
   if (f && Date.now() - f.since < 10 * 60 * 1000 && f.count >= 10) {
-    return res.status(429).json({ error: 'Too many wrong tries. Wait 10 minutes.' });
+    res.status(429).json({ error: 'Too many wrong tries. Wait 10 minutes.' });
+    return false;
   }
   if (!keyMatches(req.get('x-stats-key') || '')) {
     const cur = f && Date.now() - f.since < 10 * 60 * 1000 ? f : { count: 0, since: Date.now() };
     cur.count++;
     failedLogins.set(ip, cur);
-    return res.status(401).json({ error: 'Wrong key.' });
+    res.status(401).json({ error: 'Wrong key.' });
+    return false;
   }
   failedLogins.delete(ip);
+  return true;
+}
+app.get('/api/stats', (req, res) => {
+  if (!requireKey(req, res)) return;
   res.json(snapshot());
 });
+// Hide or unhide a custom topic from the public topic slider.
+app.post('/api/topics/hide', express.json({ limit: '2kb' }), (req, res) => {
+  if (!requireKey(req, res)) return;
+  const key = topicKey(req.body && req.body.topic);
+  if (!key) return res.status(400).json({ error: 'No topic given.' });
+  if (req.body.hidden === false) hiddenTopics.delete(key); else hiddenTopics.add(key);
+  pushTopics();
+  res.json({ ok: true, hidden: hiddenTopics.has(key) });
+});
+
+// ---------- Custom topic slider ----------
+const RECENT_TOPIC_MS = 24 * 60 * 60 * 1000;
+const recentCustom = new Map(); // topicKey -> { topic, count, lastUsed }
+const hiddenTopics = new Set(); // topicKeys you hid from the stats page
+const listedTopics = new Set(TOPICS.map((t) => t.toLowerCase()));
+function topicKey(t) { return String(t || '').trim().replace(/\s+/g, ' ').toLowerCase(); }
+function isCustomTopic(t) { return !!t && !listedTopics.has(topicKey(t)); }
+
+function rememberCustomTopic(topic) {
+  if (!isCustomTopic(topic)) return;
+  const key = topicKey(topic);
+  const cur = recentCustom.get(key) || { topic, count: 0, lastUsed: 0 };
+  cur.count++;
+  cur.lastUsed = Date.now();
+  recentCustom.set(key, cur);
+  if (recentCustom.size > 200) {
+    const oldest = [...recentCustom.entries()].sort((a, b) => a[1].lastUsed - b[1].lastUsed)[0];
+    recentCustom.delete(oldest[0]);
+  }
+}
+
+function topicFeed() {
+  const now = Date.now();
+  const live = new Map();
+  waitingList.forEach((s) => {
+    const t = s.data.topic;
+    if (!isCustomTopic(t) || hiddenTopics.has(topicKey(t))) return;
+    const k = topicKey(t);
+    live.set(k, { topic: live.has(k) ? live.get(k).topic : t, waiting: (live.has(k) ? live.get(k).waiting : 0) + 1 });
+  });
+  const recent = [...recentCustom.entries()]
+    .filter(([k, v]) => now - v.lastUsed < RECENT_TOPIC_MS && !hiddenTopics.has(k) && !live.has(k))
+    .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
+    .slice(0, 15)
+    .map(([, v]) => ({ topic: v.topic, count: v.count }));
+  return { live: [...live.values()].slice(0, 15), recent };
+}
+
+// Send the slider to everyone, at most twice a second.
+let topicsTimer = null;
+function pushTopics() {
+  if (topicsTimer) return;
+  topicsTimer = setTimeout(() => { topicsTimer = null; io.emit('topics', topicFeed()); }, 500);
+}
 
 // ---------- Duel flow ----------
-function createRoom(a, b) {
+function createRoom(a, b, topic) {
   const id = 'duel_' + (++roomCounter) + '_' + Date.now().toString(36);
   const room = {
     id,
     players: [a, b],
     names: [a.data.name, b.data.name],
-    topic: a.data.topic || b.data.topic || pick(TOPICS),
+    topic: topic || a.data.topic || b.data.topic || pick(TOPICS),
     phase: null,
     timer: null,
     phaseStarted: 0,
@@ -229,6 +294,8 @@ function createRoom(a, b) {
     startedAt: Date.now()
   };
   rooms.set(id, room);
+  rememberCustomTopic(room.topic);
+  pushTopics();
   const d = D();
   d.duelsStarted++;
   d.hourly[new Date().getHours()]++;
@@ -375,16 +442,40 @@ io.on('connection', (socket) => {
   const ip = ipOf(socket);
   if (bannedIps.has(ip)) { socket.emit('banned'); socket.disconnect(true); return; }
   broadcastStats();
+  socket.emit('topics', topicFeed());
 
+  function leaveQueue() {
+    const i = waitingList.indexOf(socket);
+    if (i === -1) return false;
+    waitingList.splice(i, 1);
+    pushTopics();
+    return true;
+  }
+
+  // Matching: same topic first. A "strict" player (one who tapped a live topic in the
+  // slider) only takes their own topic; everyone else matches anyone so nobody waits long.
   function joinQueue() {
-    if (waiting !== socket) { D().searches++; socket.data.searchStart = Date.now(); }
-    if (waiting && waiting !== socket && waiting.connected && !waiting.data.roomId) {
-      const other = waiting;
-      waiting = null;
-      createRoom(other, socket);
+    for (let i = waitingList.length - 1; i >= 0; i--) {
+      const w = waitingList[i];
+      if (!w.connected || w.data.roomId) waitingList.splice(i, 1);
+    }
+    if (!waitingList.includes(socket)) { D().searches++; socket.data.searchStart = Date.now(); }
+    leaveQueue();
+    const mine = topicKey(socket.data.topic);
+    let partner = mine ? waitingList.find((w) => topicKey(w.data.topic) === mine) : null;
+    if (!partner) partner = waitingList.find((w) => !(w.data.strict && socket.data.strict) && !(socket.data.strict && w.data.strict));
+    if (partner) {
+      waitingList.splice(waitingList.indexOf(partner), 1);
+      let topic = null;
+      if (mine && topicKey(partner.data.topic) === mine) topic = partner.data.topic;
+      else if (socket.data.strict) topic = socket.data.topic;
+      else if (partner.data.strict) topic = partner.data.topic;
+      createRoom(partner, socket, topic);
+      pushTopics();
     } else {
-      waiting = socket;
+      waitingList.push(socket);
       socket.emit('searching');
+      pushTopics();
     }
   }
 
@@ -394,6 +485,9 @@ io.on('connection', (socket) => {
     socket.data.name = clean(data.name, LIMITS.name) || 'Anonymous';
     // Any topic is allowed: one from the list or one the player typed.
     socket.data.topic = clean(data.topic, LIMITS.topic) || null;
+    // Tapped a live topic: only match on it, if someone is still waiting on it.
+    socket.data.strict = !!data.strict && !!socket.data.topic &&
+      waitingList.some((w) => w !== socket && topicKey(w.data.topic) === topicKey(socket.data.topic));
     joinQueue();
   });
 
@@ -407,7 +501,7 @@ io.on('connection', (socket) => {
   });
 
   socket.on('cancel_search', () => {
-    if (waiting === socket) { waiting = null; D().cancelledSearches++; socket.data.searchStart = null; }
+    if (leaveQueue()) { D().cancelledSearches++; socket.data.searchStart = null; }
   });
 
   socket.on('submit_rant', (text) => inPhase(socket, ['rant'], (room, i) => {
@@ -478,7 +572,7 @@ io.on('connection', (socket) => {
   socket.on('leave', () => leaveRoom(socket));
 
   socket.on('disconnect', () => {
-    if (waiting === socket) waiting = null;
+    leaveQueue();
     leaveRoom(socket);
     broadcastStats();
   });

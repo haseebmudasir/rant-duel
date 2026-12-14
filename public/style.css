@@ -276,3 +276,17 @@ optgroup { color: var(--muted); font-style: normal; }
 .chat-cta:disabled { box-shadow: none; }
 @keyframes nudge { 50% { transform: scale(1.03); } }
 .result-actions .wide { grid-column: 1 / -1; }
+
+/* Custom topic slider */
+.topic-slider { margin: 18px 0 0; }
+.slider-head { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.slider-head h2 { font-size: 1rem; margin: 0; text-transform: uppercase; letter-spacing: 1px; color: var(--muted); }
+.chips { display: flex; gap: 10px; overflow-x: auto; padding: 10px 2px 12px; scroll-snap-type: x proximity; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.chip { flex: none; scroll-snap-align: start; max-width: 260px; display: flex; flex-direction: column; align-items: flex-start; gap: 4px;
+  font: inherit; text-align: left; color: var(--text); background: var(--panel); border: 2px solid var(--line); border-radius: 14px; padding: 10px 14px; cursor: pointer; min-height: 44px; transition: transform .1s, border-color .15s; }
+.chip:hover { transform: translateY(-2px); border-color: var(--you); }
+.chip .t { font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 230px; }
+.chip .m { font-size: .75rem; color: var(--muted); }
+.chip.live { border-color: var(--them); }
+.chip.live .m { color: var(--them); font-weight: 700; }
+.chip.live .m::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--them); margin-right: 6px; vertical-align: middle; animation: pulse 1.2s infinite; }

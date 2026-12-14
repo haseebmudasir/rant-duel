@@ -57,6 +57,9 @@
     button { font: inherit; font-weight: 700; border: 0; border-radius: 10px; padding: 12px 18px; cursor: pointer; background: var(--you); color: #1a1408; }
     .login button { width: 100%; }
     .ghost { background: transparent; color: var(--muted); border: 1px solid var(--line); padding: 6px 12px; font-weight: 500; }
+    .ct-row { display: grid; grid-template-columns: 1fr auto auto; gap: 12px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); font-size: .9rem; }
+    .ct-row.hidden-topic .ct-t { text-decoration: line-through; color: var(--muted); }
+    .ct-row .ct-m { color: var(--muted); font-size: .8rem; }
     .error { color: var(--them); min-height: 1.4em; font-size: .9rem; }
     @media (max-width: 720px) {
       .grid { grid-template-columns: 1fr; }
@@ -113,6 +116,11 @@
       <div class="card">
         <h2>Social</h2>
         <div class="rows" id="social"></div>
+      </div>
+      <div class="card wide">
+        <h2>Custom topics (shown in the public slider)</h2>
+        <p class="note" style="margin:0 0 10px">Hide anything offensive or about a real person. Hidden topics stop showing for everyone right away.</p>
+        <div id="custom-topics"></div>
       </div>
       <div class="card wide">
         <h2>Last 7 days</h2>
@@ -189,7 +197,7 @@
       ['Peak online', fmt(t.peakOnline), t.peakAt ? 'at ' + time(t.peakAt) : ''],
       ['Avg wait for match', secs(t.avgWaitSec), fmt(t.cancelledSearches) + ' gave up waiting'],
       ['Avg duel length', secs(t.avgDurationSec)],
-      ['Avg misery index', t.avgMisery == null ? '–' : t.avgMisery, 'highest: ' + fmt(t.maxMisery)],
+      ['Avg score', t.avgMisery == null ? '–' : t.avgMisery, 'highest: ' + fmt(t.maxMisery)],
       ['Chats started', fmt(t.chatsStarted), fmt(t.chatRequests) + ' requests'],
       ['Reports', fmt(t.reports), fmt(t.bans) + ' bans']
     ]);
@@ -224,13 +232,26 @@
       ['Chats started', t.chatsStarted], ['Chat messages', t.chatMessages]
     ]);
 
+    // Custom topics with hide buttons
+    const ct = $('#custom-topics');
+    ct.replaceChildren();
+    if (!s.customTopics || !s.customTopics.length) ct.appendChild(el('p', 'empty', 'No custom topics yet.'));
+    (s.customTopics || []).forEach((x) => {
+      const row = el('div', 'ct-row' + (x.hidden ? ' hidden-topic' : ''));
+      const btn = el('button', 'ghost', x.hidden ? 'Unhide' : 'Hide');
+      btn.type = 'button';
+      btn.addEventListener('click', () => setHidden(x.topic, !x.hidden));
+      row.append(el('span', 'ct-t', x.topic), el('span', 'ct-m', `${x.count}× · ${time(x.lastUsed)}`), btn);
+      ct.appendChild(row);
+    });
+
     // History table
     const hist = $('#history');
     hist.replaceChildren();
     const days = [t].concat(s.history);
     const table = el('table');
     const head = el('tr');
-    ['Day', 'Started', 'Finished', 'Completion', 'Peak online', 'Avg misery', 'Chats', 'Reports'].forEach((h) => head.appendChild(el('th', null, h)));
+    ['Day', 'Started', 'Finished', 'Completion', 'Peak online', 'Avg score', 'Chats', 'Reports'].forEach((h) => head.appendChild(el('th', null, h)));
     table.appendChild(head);
     days.forEach((d, i) => {
       const tr = el('tr');
@@ -244,6 +265,20 @@
 
     $('#updated').textContent = 'Updated ' + new Date().toLocaleTimeString();
     $('#tz').textContent = 'Server time zone: ' + s.timeZone + ' · up since ' + new Date(s.serverStartedAt).toLocaleString();
+  }
+
+  async function setHidden(topic, hidden) {
+    try {
+      const res = await fetch('/api/topics/hide', {
+        method: 'POST',
+        headers: { 'x-stats-key': key, 'content-type': 'application/json' },
+        body: JSON.stringify({ topic, hidden })
+      });
+      if (!res.ok) throw new Error('failed');
+      load();
+    } catch (e) {
+      $('#updated').textContent = 'Could not change that topic. Try again.';
+    }
   }
 
   async function load() {
