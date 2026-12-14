@@ -41,7 +41,7 @@
     .hours .n { font-size: .65rem; color: var(--muted); margin-bottom: 2px; min-height: .8rem; }
     .hour-labels { display: grid; grid-template-columns: repeat(24, 1fr); gap: 3px; margin-top: 4px; }
     .hour-labels span { font-size: .65rem; color: var(--muted); text-align: center; }
-    .rows .row { display: grid; grid-template-columns: 130px 1fr 48px; gap: 10px; align-items: center; margin: 9px 0; font-size: .9rem; }
+    .rows .row { display: grid; grid-template-columns: 170px 1fr 48px; gap: 10px; align-items: center; margin: 9px 0; font-size: .9rem; }
     .rows .track { background: var(--panel-2); border-radius: 6px; height: 12px; overflow: hidden; }
     .rows .fill { height: 100%; background: var(--them); border-radius: 6px; }
     .rows .fill.alt { background: var(--you); }
@@ -119,6 +119,10 @@
       <div class="card">
         <h2>Social</h2>
         <div class="rows" id="social"></div>
+      </div>
+      <div class="card wide">
+        <h2>Players by country (all time)</h2>
+        <div class="rows" id="countries"></div>
       </div>
       <div class="card wide">
         <h2>Every click</h2>
@@ -222,6 +226,8 @@
       ['Reactions', fmt(A.reactions)],
       ['Reports', fmt(A.reports), fmt(A.bans) + ' bans']
     ]);
+
+    rows($('#countries'), (A.topCountries || []).map((c) => [c.name, c.count]), true);
 
     // Clicks: today and all time, side by side
     const clickBox = $('#clicks');

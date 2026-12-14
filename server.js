@@ -11,6 +11,7 @@ const fs = require('fs');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
 const BLOCKED_WORDS = require('./blocked-words');
+const countriesTz = require('countries-and-timezones');
 
 const PORT = process.env.PORT || 3000;
 // TIME_SCALE=0.1 makes every round 10x shorter (handy while testing).
@@ -26,6 +27,8 @@ const io = new Server(server, { cors: { origin: CLIENT_ORIGIN } });
 
 app.use(express.static(path.join(__dirname, 'public')));
 app.use('/vendor', express.static(path.join(__dirname, 'node_modules/html2canvas/dist')));
+// Flag pictures (SVG). Emoji flags don't show on Windows, so we use images.
+app.use('/flags', express.static(path.join(__dirname, 'node_modules/flag-icons/flags/4x3'), { maxAge: '7d' }));
 app.get('/health', (req, res) => res.send('ok'));
 
 // ---------- Settings ----------
@@ -69,6 +72,19 @@ const TITLES = {
   5: 'Certified Most Suffering'
 };
 // Scoring: suffering rating from opponent (10-50) + bonuses (CAPS rage +10, speed +5, "!!!" +5).
+
+// ---------- Country from the device's time zone (no IP lookup) ----------
+function countryFromTimeZone(tz) {
+  if (typeof tz !== 'string' || tz.length > 64) return null;
+  try {
+    const c = countriesTz.getCountryForTimezone(tz);
+    if (!c) return null;
+    const name = c.name.replace('United States of America', 'United States');
+    return { code: c.id.toLowerCase(), name };
+  } catch (e) {
+    return null;
+  }
+}
 
 // ---------- Text cleaning ----------
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -130,7 +146,8 @@ function freshDay() {
     peakOnline: 0, peakAt: null,
     hourly: new Array(24).fill(0),
     visits: 0, clicks: {},
-    playersPakistan: 0, playersAbroad: 0
+    playersPakistan: 0, playersAbroad: 0,
+    countries: {}
   };
 }
 let dayStats = freshDay();
@@ -198,6 +215,10 @@ function summarize(d) {
     visits: d.visits || 0,
     playersPakistan: d.playersPakistan || 0,
     playersAbroad: d.playersAbroad || 0,
+    topCountries: Object.entries(d.countries || {}).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([code, count]) => {
+      const c = code === 'unknown' ? null : countriesTz.getCountry(code.toUpperCase());
+      return { code, name: c ? c.name.replace('United States of America', 'United States') : 'Unknown or hidden', count };
+    }),
     totalClicks: Object.values(d.clicks || {}).reduce((a, b) => a + b, 0),
     clicks: Object.entries(d.clicks || {}).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }))
   };
@@ -327,6 +348,7 @@ function createRoom(a, b, topic) {
     id,
     players: [a, b],
     names: [a.data.name, b.data.name],
+    countries: [a.data.country || null, b.data.country || null],
     topic: topic || a.data.topic || b.data.topic || pick(a.data.desi && b.data.desi ? TOPICS : GLOBAL_TOPICS),
     phase: null,
     timer: null,
@@ -352,7 +374,7 @@ function createRoom(a, b, topic) {
     s.join(id);
     s.data.roomId = id;
     s.data.idx = i;
-    s.emit('matched', { you: i, names: room.names, topic: room.topic });
+    s.emit('matched', { you: i, names: room.names, countries: room.countries, topic: room.topic });
   });
   startPhase(room, 'vs', SECONDS.vs, () => startRant(room));
 }
@@ -412,6 +434,7 @@ function finish(room) {
     const total = suffering + bonusPts;
     return {
       name: room.names[p],
+      country: room.countries[p],
       level: rating.level,
       suffering, bonuses, bonusPts, total,
       misery: total,
@@ -496,6 +519,7 @@ function stateFor(room, i) {
   return {
     you: i,
     names: room.names,
+    countries: room.countries,
     topic: room.topic,
     phase: room.phase,
     seconds: Math.max(1, Math.round((room.phaseStarted + (room.phaseMs || 0) - Date.now()) / 1000)),
@@ -542,6 +566,8 @@ io.on('connection', (socket) => {
     }
   }
   socket.emit('session', { resumed });
+  // Tell the page which flag we'd show, so the player can see it before choosing.
+  socket.emit('your_country', countryFromTimeZone(auth.tz));
 
   // Click tracking: the page sends the name of each button or link that was clicked.
   socket.data.trackWindow = { start: Date.now(), n: 0 };
@@ -600,7 +626,12 @@ io.on('connection', (socket) => {
     socket.data.topic = clean(data.topic, LIMITS.topic) || null;
     // The page tells us if the player's device is set to Pakistan time.
     socket.data.desi = !!data.desi;
-    D()[socket.data.desi ? 'playersPakistan' : 'playersAbroad']++;
+    // Country flag: worked out from the time zone, and only if the player didn't turn it off.
+    socket.data.country = data.showFlag === false ? null : countryFromTimeZone(data.tz);
+    const d = D();
+    d[socket.data.desi ? 'playersPakistan' : 'playersAbroad']++;
+    const cc = socket.data.country ? socket.data.country.code : 'unknown';
+    d.countries[cc] = (d.countries[cc] || 0) + 1;
     // Tapped a live topic: only match on it, if someone is still waiting on it.
     socket.data.strict = !!data.strict && !!socket.data.topic &&
       waitingList.some((w) => w !== socket && topicKey(w.data.topic) === topicKey(socket.data.topic));

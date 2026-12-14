@@ -14,7 +14,9 @@
       return Math.random().toString(36).slice(2) + Date.now().toString(36);
     }
   }
-  const socket = io(window.RANT_DUEL_SERVER || undefined, { autoConnect: false, auth: { pid: tabId() } });
+  let deviceZone = '';
+  try { deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* ignore */ }
+  const socket = io(window.RANT_DUEL_SERVER || undefined, { autoConnect: false, auth: { pid: tabId(), tz: deviceZone } });
 
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => document.querySelectorAll(s);
@@ -34,8 +36,6 @@
   };
   const CUSTOM = '__custom';
   // Players whose device is on Pakistan time get desi topics; everyone else gets global ones.
-  let deviceZone = '';
-  try { deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* ignore */ }
   const IN_PAKISTAN = deviceZone === 'Asia/Karachi';
   const GROUP_ORDER = IN_PAKISTAN ? ['Desi life', 'Study & work', 'Everyday life'] : ['Everyday life', 'Study & work', 'Desi life'];
   const LEVELS = [
@@ -182,7 +182,7 @@
   function findDuel(search) {
     lastSearch = search;
     if (!socket.connected) socket.connect();
-    socket.emit('find_duel', Object.assign({ desi: IN_PAKISTAN }, search));
+    socket.emit('find_duel', Object.assign({ desi: IN_PAKISTAN, tz: deviceZone, showFlag: showFlagBox.checked }, search));
     $('#search-title').textContent = search.topic
       ? `Finding someone to rant about "${search.topic}"…`
       : 'Looking for someone who\'s also suffering…';
@@ -326,7 +326,11 @@
       return tr;
     };
     const head = el('tr');
-    head.append(el('th'), el('th', 'you', you.name), el('th', 'them', them.name));
+    const thYou = el('th', 'you');
+    const thThem = el('th', 'them');
+    nameWithFlag(thYou, you.name, you.country);
+    nameWithFlag(thThem, them.name, them.country);
+    head.append(el('th'), thYou, thThem);
     table.appendChild(head);
     addRow('', '😭 Suffering', `${levelInfo(you.level).face} ${you.suffering}`, `${levelInfo(them.level).face} ${them.suffering}`);
     const bonusText = (p) => p.bonuses.length ? p.bonuses.map((b) => `+${b.pts} ${b.label}`).join('\n') : '0';
@@ -364,7 +368,34 @@
 
   $('#download-btn').addEventListener('click', async () => {
     if (typeof html2canvas !== 'function') { $('#result-status').textContent = 'Image download is unavailable right now. Try a screenshot!'; return; }
-    const canvas = await html2canvas($('#scorecard'), { backgroundColor: '#14111c', scale: 2 });
+    // The image library can't draw SVG flags, so turn each flag into a PNG first.
+    const flags = [...$$('#scorecard img.flag')];
+    const pngs = await Promise.all(flags.map((img) => new Promise((resolve) => {
+      const w = img.offsetWidth || 20, h = img.offsetHeight || 15;
+      const pic = new Image();
+      pic.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = w * 4; c.height = h * 4;
+        c.getContext('2d').drawImage(pic, 0, 0, c.width, c.height);
+        resolve({ src: c.toDataURL('image/png'), w, h });
+      };
+      pic.onerror = () => resolve(null);
+      pic.src = img.src;
+    })));
+    const canvas = await html2canvas($('#scorecard'), {
+      backgroundColor: '#14111c',
+      scale: 2,
+      onclone: (doc) => {
+        doc.querySelectorAll('#scorecard img.flag').forEach((img, i) => {
+          const p = pngs[i];
+          if (!p) { img.remove(); return; }
+          img.src = p.src;
+          img.style.width = p.w + 'px';
+          img.style.height = p.h + 'px';
+          img.style.aspectRatio = 'auto';
+        });
+      }
+    });
     const a = document.createElement('a');
     a.download = 'rant-duel-result.png';
     a.href = canvas.toDataURL('image/png');
@@ -413,15 +444,40 @@
     $('#stat-duels').textContent = s.duels;
   });
 
+  // ---------- Country flags ----------
+  function flagEl(c) {
+    if (!c || !/^[a-z]{2}$/.test(c.code)) return null;
+    const img = document.createElement('img');
+    img.className = 'flag';
+    img.src = '/flags/' + c.code + '.svg';
+    img.alt = c.name;
+    img.title = c.name;
+    return img;
+  }
+  function nameWithFlag(target, name, country) {
+    const f = flagEl(country);
+    target.replaceChildren(...(f ? [f] : []), document.createTextNode(name));
+  }
+  const showFlagBox = $('#show-flag');
+  showFlagBox.checked = store.get('rd_flag', true);
+  showFlagBox.addEventListener('change', () => store.set('rd_flag', showFlagBox.checked));
+  socket.on('your_country', (c) => {
+    const box = $('#my-flag');
+    const f = flagEl(c);
+    box.replaceChildren(...(f ? [f, document.createTextNode(c.name)] : [document.createTextNode('(couldn\'t tell your country)')]));
+  });
+
+  let countries = [null, null];
   function setupDuel(data) {
     me = data.you;
     names = data.names;
+    countries = data.countries || [null, null];
     setText('.topic-text', data.topic);
-    $('#vs-you').textContent = names[me];
-    $('#vs-them').textContent = names[1 - me];
-    $('#hud-you').textContent = names[me];
-    $('#hud-them').textContent = names[1 - me];
-    $('#chat-them').textContent = names[1 - me];
+    nameWithFlag($('#vs-you'), names[me], countries[me]);
+    nameWithFlag($('#vs-them'), names[1 - me], countries[1 - me]);
+    nameWithFlag($('#hud-you'), names[me], countries[me]);
+    nameWithFlag($('#hud-them'), names[1 - me], countries[1 - me]);
+    nameWithFlag($('#chat-them'), names[1 - me], countries[1 - me]);
   }
 
   socket.on('matched', (data) => {
@@ -546,7 +602,7 @@
     banner('');
     if (resumed) return; // 'resume' puts you back where you were
     if (current === 'search' && lastSearch) {
-      socket.emit('find_duel', Object.assign({ desi: IN_PAKISTAN }, lastSearch)); // back in the queue
+      socket.emit('find_duel', Object.assign({ desi: IN_PAKISTAN, tz: deviceZone, showFlag: showFlagBox.checked }, lastSearch)); // back in the queue
     } else if (DUEL_SCREENS.includes(current) || current === 'vs' || current === 'chat') {
       ended('📡', 'The duel ended while you were away', 'You were gone for more than a minute, so the duel was closed. Start a new one!');
     } else if (current === 'result') {

@@ -293,3 +293,10 @@ optgroup { color: var(--muted); font-style: normal; }
 
 /* Connection banner */
 .net-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 200; background: var(--you); color: #1a1408; font-weight: 700; text-align: center; padding: 10px 16px; font-size: .95rem; }
+
+/* Country flags */
+.flag { height: .9em; width: auto; aspect-ratio: 4 / 3; border-radius: 2px; vertical-align: -0.1em; margin-right: .4em; box-shadow: 0 0 0 1px rgba(255, 255, 255, .18); flex: none; }
+.vs-name .flag { height: .75em; }
+.check { display: flex; align-items: center; gap: 10px; font-weight: 400; margin: 14px 0 0; cursor: pointer; min-height: 44px; }
+.check input { width: 22px; height: 22px; accent-color: var(--you); flex: none; }
+.my-flag { color: var(--muted); }
