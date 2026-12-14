@@ -290,3 +290,6 @@ optgroup { color: var(--muted); font-style: normal; }
 .chip.live { border-color: var(--them); }
 .chip.live .m { color: var(--them); font-weight: 700; }
 .chip.live .m::before { content: ''; display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--them); margin-right: 6px; vertical-align: middle; animation: pulse 1.2s infinite; }
+
+/* Connection banner */
+.net-banner { position: fixed; top: 0; left: 0; right: 0; z-index: 200; background: var(--you); color: #1a1408; font-weight: 700; text-align: center; padding: 10px 16px; font-size: .95rem; }

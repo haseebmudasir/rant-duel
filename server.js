@@ -35,12 +35,15 @@ const LIMITS = { name: 16, topic: 40, rant: 600, chat: 300, reason: 60 };
 const LEVELS = [1, 2, 3, 4, 5]; // worth 10, 20, 30, 40, 50 points
 const REACTIONS = ['😭', '💀', '😂', '😤', '🤡', '🫡', '😱', '🙄'];
 const REPORTS_TO_BAN = 3;
-// Used when a player picks "Random topic". Players can also type their own.
-const TOPICS = [
-  // Desi life
+// Topics only people in Pakistan will get. Players outside Pakistan never get these
+// at random, and are never matched into a duel on one.
+const DESI_TOPICS = [
   'Load-shedding', 'Relatives at weddings', 'Rishta aunties', 'Careem & Bykea rides',
   'PTCL internet', 'Desi parents', 'Gas shortage in winter', 'Water tanker drama',
-  'Petrol prices', 'Shaadi season', 'Traffic in Karachi & Lahore',
+  'Petrol prices', 'Shaadi season', 'Traffic in Karachi & Lahore'
+];
+// Topics that work for everyone, anywhere.
+const GLOBAL_TOPICS = [
   // Study & work
   'University life', 'Group projects', 'Exams', 'Online classes', 'Office life',
   'Job hunting', 'Interviews', 'Meetings that could be emails', 'My boss', 'Internships',
@@ -51,6 +54,12 @@ const TOPICS = [
   'Spoilers', 'Bad haircuts', 'Software updates', 'Weather', 'Rent', 'Landlords',
   'Self-checkout machines', 'Autocorrect', 'People who walk slowly', 'Loud chewers'
 ];
+// Used when a player picks "Random topic". Players can also type their own.
+const TOPICS = DESI_TOPICS.concat(GLOBAL_TOPICS);
+const desiTopicKeys = new Set(DESI_TOPICS.map((t) => t.toLowerCase()));
+function isDesiTopic(t) { return !!t && desiTopicKeys.has(String(t).trim().toLowerCase()); }
+// A desi topic only suits a player in Pakistan.
+function topicSuits(topic, player) { return !isDesiTopic(topic) || player.data.desi; }
 // Title the winner gets, from how their opponent rated their suffering.
 const TITLES = {
   1: 'Living the Dream',
@@ -120,7 +129,8 @@ function freshDay() {
     reports: 0, bans: 0,
     peakOnline: 0, peakAt: null,
     hourly: new Array(24).fill(0),
-    visits: 0, clicks: {}
+    visits: 0, clicks: {},
+    playersPakistan: 0, playersAbroad: 0
   };
 }
 let dayStats = freshDay();
@@ -186,6 +196,8 @@ function summarize(d) {
     peakAt: d.peakAt,
     hourly: d.hourly,
     visits: d.visits || 0,
+    playersPakistan: d.playersPakistan || 0,
+    playersAbroad: d.playersAbroad || 0,
     totalClicks: Object.values(d.clicks || {}).reduce((a, b) => a + b, 0),
     clicks: Object.entries(d.clicks || {}).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }))
   };
@@ -315,7 +327,7 @@ function createRoom(a, b, topic) {
     id,
     players: [a, b],
     names: [a.data.name, b.data.name],
-    topic: topic || a.data.topic || b.data.topic || pick(TOPICS),
+    topic: topic || a.data.topic || b.data.topic || pick(a.data.desi && b.data.desi ? TOPICS : GLOBAL_TOPICS),
     phase: null,
     timer: null,
     phaseStarted: 0,
@@ -350,6 +362,7 @@ function startPhase(room, phase, secs, onEnd, payload) {
   room.phase = phase;
   const ms = Math.round(secs * 1000 * SCALE);
   room.phaseStarted = Date.now();
+  room.phaseMs = ms;
   room.players.forEach((s, i) => {
     s.emit('phase', Object.assign({ phase, seconds: Math.max(1, Math.round(ms / 1000)) }, payload ? payload(i) : {}));
   });
@@ -410,7 +423,8 @@ function finish(room) {
     ? 'A perfect tie in suffering. The universe is fair for once 🤝'
     : `${room.names[winner]} suffered more. Officially.`;
 
-  room.players.forEach((s) => s.emit('result', { topic: room.topic, players, winner, verdict }));
+  room.resultData = { id: room.id, topic: room.topic, players, winner, verdict };
+  room.players.forEach((s) => s.emit('result', room.resultData));
 
   const d = D();
   d.duelsFinished++;
@@ -471,13 +485,63 @@ function tooFast(room, i, ms) {
   return false;
 }
 
+// ---------- Reconnecting ----------
+// Phones cut the connection when you switch apps. Instead of ending the duel, we keep
+// the player's seat for a minute and put them back where they were when they return.
+const GRACE_MS = Math.round(60 * 1000 * SCALE); // 60 seconds (shorter when testing with TIME_SCALE)
+const pending = new Map(); // player id -> { roomId, idx, data, timer, socket }
+const recentPids = new Map(); // player id -> last seen, so reconnects don't count as new visits
+
+function stateFor(room, i) {
+  return {
+    you: i,
+    names: room.names,
+    topic: room.topic,
+    phase: room.phase,
+    seconds: Math.max(1, Math.round((room.phaseStarted + (room.phaseMs || 0) - Date.now()) / 1000)),
+    myRant: room.rants[i],
+    theirRant: room.phase === 'judge' ? room.rants[1 - i] : null,
+    rated: room.ratings[i] !== null,
+    result: room.resultData || null,
+    chatWanted: room.chatWant[i],
+    theyWantChat: room.chatWant[1 - i]
+  };
+}
+
 // ---------- Connections ----------
 io.on('connection', (socket) => {
   const ip = ipOf(socket);
   if (bannedIps.has(ip)) { socket.emit('banned'); socket.disconnect(true); return; }
   broadcastStats();
   socket.emit('topics', topicFeed());
-  D().visits++;
+
+  // Each browser tab sends a random id so it can be recognised when it reconnects.
+  const auth = socket.handshake.auth || {};
+  const pid = typeof auth.pid === 'string' && /^[a-z0-9]{8,40}$/i.test(auth.pid) ? auth.pid : null;
+  socket.data.pid = pid;
+  if (!pid || !recentPids.has(pid)) D().visits++;
+  if (pid) recentPids.set(pid, Date.now());
+  if (recentPids.size > 5000) {
+    const cutoff = Date.now() - 60 * 60 * 1000;
+    recentPids.forEach((t, k) => { if (t < cutoff) recentPids.delete(k); });
+  }
+
+  let resumed = false;
+  const entry = pid ? pending.get(pid) : null;
+  if (entry) {
+    pending.delete(pid);
+    clearTimeout(entry.timer);
+    const room = rooms.get(entry.roomId);
+    if (room && room.players[entry.idx] === entry.socket) {
+      Object.assign(socket.data, entry.data, { pid, roomId: room.id, idx: entry.idx });
+      room.players[entry.idx] = socket;
+      socket.join(room.id);
+      room.players[1 - entry.idx].emit('opponent_back');
+      socket.emit('resume', stateFor(room, entry.idx));
+      resumed = true;
+    }
+  }
+  socket.emit('session', { resumed });
 
   // Click tracking: the page sends the name of each button or link that was clicked.
   socket.data.trackWindow = { start: Date.now(), n: 0 };
@@ -510,7 +574,9 @@ io.on('connection', (socket) => {
     leaveQueue();
     const mine = topicKey(socket.data.topic);
     let partner = mine ? waitingList.find((w) => topicKey(w.data.topic) === mine) : null;
-    if (!partner) partner = waitingList.find((w) => !(w.data.strict && socket.data.strict) && !(socket.data.strict && w.data.strict));
+    // Otherwise anyone, as long as neither player's topic is a desi one the other wouldn't get.
+    if (!partner) partner = waitingList.find((w) => !(w.data.strict && socket.data.strict) &&
+      topicSuits(w.data.topic, socket) && topicSuits(socket.data.topic, w));
     if (partner) {
       waitingList.splice(waitingList.indexOf(partner), 1);
       let topic = null;
@@ -532,6 +598,9 @@ io.on('connection', (socket) => {
     socket.data.name = clean(data.name, LIMITS.name) || 'Anonymous';
     // Any topic is allowed: one from the list or one the player typed.
     socket.data.topic = clean(data.topic, LIMITS.topic) || null;
+    // The page tells us if the player's device is set to Pakistan time.
+    socket.data.desi = !!data.desi;
+    D()[socket.data.desi ? 'playersPakistan' : 'playersAbroad']++;
     // Tapped a live topic: only match on it, if someone is still waiting on it.
     socket.data.strict = !!data.strict && !!socket.data.topic &&
       waitingList.some((w) => w !== socket && topicKey(w.data.topic) === topicKey(socket.data.topic));
@@ -620,7 +689,21 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     leaveQueue();
-    leaveRoom(socket);
+    const room = rooms.get(socket.data.roomId);
+    const idx = socket.data.idx;
+    if (room && socket.data.pid && room.players[idx] === socket) {
+      // Keep their seat for a minute in case they come back.
+      room.players[1 - idx].emit('opponent_away', { seconds: GRACE_MS / 1000 });
+      const held = { roomId: room.id, idx, data: Object.assign({}, socket.data), socket, timer: null };
+      held.timer = setTimeout(() => {
+        if (pending.get(socket.data.pid) === held) pending.delete(socket.data.pid);
+        const r = rooms.get(held.roomId);
+        if (r && r.players[idx] === socket) leaveRoom(socket);
+      }, GRACE_MS);
+      pending.set(socket.data.pid, held);
+    } else {
+      leaveRoom(socket);
+    }
     broadcastStats();
   });
 });

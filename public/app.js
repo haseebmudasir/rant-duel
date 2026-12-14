@@ -3,7 +3,18 @@
 
   // If you host the frontend separately from the server, set
   // window.RANT_DUEL_SERVER = 'https://api.yourdomain.rocks' before this script.
-  const socket = io(window.RANT_DUEL_SERVER || undefined, { autoConnect: false });
+  // A random id for this tab, so the server can put you back in your duel after a
+  // dropped connection (switching apps on a phone does that). Kept for this tab only.
+  function tabId() {
+    try {
+      let id = sessionStorage.getItem('rd_pid');
+      if (!id) { id = Math.random().toString(36).slice(2) + Date.now().toString(36); sessionStorage.setItem('rd_pid', id); }
+      return id;
+    } catch (e) {
+      return Math.random().toString(36).slice(2) + Date.now().toString(36);
+    }
+  }
+  const socket = io(window.RANT_DUEL_SERVER || undefined, { autoConnect: false, auth: { pid: tabId() } });
 
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => document.querySelectorAll(s);
@@ -22,6 +33,11 @@
       'Self-checkout machines', 'Autocorrect', 'People who walk slowly', 'Loud chewers']
   };
   const CUSTOM = '__custom';
+  // Players whose device is on Pakistan time get desi topics; everyone else gets global ones.
+  let deviceZone = '';
+  try { deviceZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) { /* ignore */ }
+  const IN_PAKISTAN = deviceZone === 'Asia/Karachi';
+  const GROUP_ORDER = IN_PAKISTAN ? ['Desi life', 'Study & work', 'Everyday life'] : ['Everyday life', 'Study & work', 'Desi life'];
   const LEVELS = [
     { level: 1, face: '😐', label: 'Mild' },
     { level: 2, face: '😕', label: 'Annoying' },
@@ -146,7 +162,7 @@
   const topicSelect = $('#topic-select');
   topicSelect.appendChild(new Option('🎲 Random topic', ''));
   topicSelect.appendChild(new Option('✏️ Write my own topic…', CUSTOM));
-  Object.entries(TOPIC_GROUPS).forEach(([group, list]) => {
+  GROUP_ORDER.map((g) => [g, TOPIC_GROUPS[g]]).forEach(([group, list]) => {
     const g = document.createElement('optgroup');
     g.label = group;
     list.forEach((t) => g.appendChild(new Option(t, t)));
@@ -166,7 +182,7 @@
   function findDuel(search) {
     lastSearch = search;
     if (!socket.connected) socket.connect();
-    socket.emit('find_duel', search);
+    socket.emit('find_duel', Object.assign({ desi: IN_PAKISTAN }, search));
     $('#search-title').textContent = search.topic
       ? `Finding someone to rant about "${search.topic}"…`
       : 'Looking for someone who\'s also suffering…';
@@ -397,16 +413,20 @@
     $('#stat-duels').textContent = s.duels;
   });
 
-  socket.on('matched', (data) => {
+  function setupDuel(data) {
     me = data.you;
     names = data.names;
-    lastResult = null;
     setText('.topic-text', data.topic);
     $('#vs-you').textContent = names[me];
     $('#vs-them').textContent = names[1 - me];
     $('#hud-you').textContent = names[me];
     $('#hud-them').textContent = names[1 - me];
     $('#chat-them').textContent = names[1 - me];
+  }
+
+  socket.on('matched', (data) => {
+    lastResult = null;
+    setupDuel(data);
     show('vs');
   });
 
@@ -454,18 +474,20 @@
 
   socket.on('reaction', floatEmoji);
 
-  socket.on('result', (res) => {
+  function showResult(res) {
     clearInterval(timerId);
+    const isNew = !lastResult || lastResult.id !== res.id;
     lastResult = res;
-    saveResult(res);
+    if (isNew) saveResult(res);
     renderScorecard(res);
     $('#chat-btn').disabled = false;
     $('#chat-btn').classList.remove('asked');
     $('#chat-cta-name').textContent = names[1 - me];
     $('#result-status').textContent = 'Chat opens when you both tap it. Disappears after 5 minutes.';
     show('result');
-    if (res.winner === me) ['🏆', '🎉', '🥊'].forEach((e, i) => setTimeout(() => floatEmoji(e), i * 250));
-  });
+    if (isNew && res.winner === me) ['🏆', '🎉', '🥊'].forEach((e, i) => setTimeout(() => floatEmoji(e), i * 250));
+  }
+  socket.on('result', showResult);
 
   socket.on('chat_request', () => {
     $('#result-status').textContent = `💬 ${names[1 - me]} wants to chat! Tap the button to start.`;
@@ -505,10 +527,103 @@
 
   socket.on('banned', () => ended('⛔', 'You\'ve been blocked', 'Several people reported you, so you can\'t join duels anymore.'));
 
-  socket.on('disconnect', () => {
-    if (DUEL_SCREENS.includes(current) || ['vs', 'search', 'chat'].includes(current)) {
-      ended('📡', 'Connection lost', 'Check your internet and start a new duel.');
+  // ---------- Dropped connections ----------
+  // Socket.IO reconnects by itself. While it does, show a small bar instead of an error.
+  const LIVE_SCREENS = DUEL_SCREENS.concat(['vs', 'search', 'chat', 'result']);
+  function banner(text) {
+    const b = $('#net-banner');
+    b.textContent = text || '';
+    b.hidden = !text;
+  }
+
+  socket.on('disconnect', (reason) => {
+    if (reason === 'io server disconnect') return; // the server closed it on purpose (e.g. a ban)
+    if (LIVE_SCREENS.includes(current)) banner('📡 Reconnecting…');
+  });
+  socket.io.on('reconnect_failed', () => banner('📡 Can\'t reach the arena. Check your internet.'));
+
+  socket.on('session', ({ resumed }) => {
+    banner('');
+    if (resumed) return; // 'resume' puts you back where you were
+    if (current === 'search' && lastSearch) {
+      socket.emit('find_duel', Object.assign({ desi: IN_PAKISTAN }, lastSearch)); // back in the queue
+    } else if (DUEL_SCREENS.includes(current) || current === 'vs' || current === 'chat') {
+      ended('📡', 'The duel ended while you were away', 'You were gone for more than a minute, so the duel was closed. Start a new one!');
+    } else if (current === 'result') {
+      $('#chat-btn').disabled = true;
+      $('#chat-btn').classList.remove('asked');
+      $('#result-status').textContent = `${names[1 - me]} has moved on.`;
     }
+  });
+
+  socket.on('resume', (st) => {
+    banner('');
+    setupDuel(st);
+    switch (st.phase) {
+      case 'vs':
+        show('vs');
+        break;
+      case 'rant':
+        if (current !== 'rant') { rantInput.value = ''; $('#rant-status').textContent = ''; }
+        if (st.myRant !== null) {
+          rantInput.value = st.myRant;
+          rantInput.disabled = true;
+          $('#rant-submit').disabled = true;
+          $('#rant-status').textContent = 'Rant locked in. Waiting for your opponent to finish…';
+        } else {
+          rantInput.disabled = false;
+          $('#rant-submit').disabled = false;
+        }
+        rantInput.dispatchEvent(new Event('input'));
+        show('rant');
+        startTimer(st.seconds);
+        break;
+      case 'judge':
+        $('#rate-my-rant').textContent = st.myRant || '';
+        $('#rate-their-rant').textContent = st.theirRant || '';
+        if (current !== 'rate') { buildJudge(); $('#rate-status').textContent = ''; }
+        if (st.rated) {
+          $$('#levels button').forEach((b) => { b.disabled = true; });
+          $('#rate-submit').disabled = true;
+          $('#rate-submit').textContent = 'Submitted ✓';
+          $('#rate-status').textContent = 'Rating sent. Waiting for them to rate you…';
+        }
+        show('rate');
+        startTimer(st.seconds);
+        break;
+      case 'result':
+        if (st.result) showResult(st.result);
+        if (st.chatWanted) {
+          $('#chat-btn').disabled = true;
+          $('#result-status').textContent = `Waiting for ${names[1 - me]} to tap chat too…`;
+        } else if (st.theyWantChat) {
+          $('#chat-btn').classList.add('asked');
+          $('#result-status').textContent = `💬 ${names[1 - me]} wants to chat! Tap the button to start.`;
+        }
+        break;
+      case 'chat':
+        if (current !== 'chat') $('#chat-log').replaceChildren();
+        addMsg('sys', 'You\'re back! Messages sent while you were away were missed.');
+        $('#chat-input').disabled = false;
+        show('chat');
+        startTimer(st.seconds, $('#chat-timer'));
+        break;
+    }
+  });
+
+  socket.on('opponent_away', ({ seconds }) => {
+    const msg = `⏸ ${names[1 - me]}'s connection dropped. Waiting up to ${seconds}s for them…`;
+    if (current === 'chat') addMsg('sys', msg); else banner(msg);
+  });
+  socket.on('opponent_back', () => {
+    banner('');
+    if (current === 'chat') addMsg('sys', `${names[1 - me]} is back.`);
+    else floatEmoji('👋');
+  });
+
+  // Coming back to the tab: reconnect straight away instead of waiting for the next retry.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !socket.connected && store.get('rd_agreed', false)) socket.connect();
   });
 
   // ---------- Start ----------

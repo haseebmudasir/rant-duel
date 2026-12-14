@@ -214,6 +214,7 @@
     tiles($('#alltime'), [
       ['Duels finished', fmt(A.duelsFinished), fmt(A.duelsStarted) + ' started', true],
       ['Visits', fmt(A.visits)],
+      ['Players by place', fmt(A.playersPakistan) + ' / ' + fmt(A.playersAbroad), 'in Pakistan / outside'],
       ['Total clicks', fmt(A.totalClicks)],
       ['Completion rate', A.completionRate == null ? '–' : A.completionRate + '%', fmt(A.skips) + ' skips'],
       ['Peak online ever', fmt(A.peakOnline), A.peakAt ? new Date(A.peakAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''],
