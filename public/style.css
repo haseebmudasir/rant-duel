@@ -315,3 +315,22 @@ optgroup { color: var(--muted); font-style: normal; }
 .support-top { margin: 12px 0 0; }
 .support-pill { font: inherit; font-weight: 700; font-size: .9rem; color: var(--you); background: rgba(255, 210, 63, .1); border: 1.5px solid var(--you); border-radius: 999px; padding: 10px 18px; min-height: 44px; cursor: pointer; }
 .support-pill:hover { background: rgba(255, 210, 63, .2); }
+
+/* Rant Hour, invites, past ranters */
+.rant-hour { margin: 14px 0 0; text-align: center; font-weight: 500; padding: 10px 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
+.rant-hour.live { border-color: var(--them); background: rgba(255, 62, 127, .12); }
+.rant-hour b { color: var(--you); }
+.rant-hour.live b { color: var(--them); }
+.wide-btn { width: 100%; margin-top: 10px; }
+.link-btn.wide-btn { padding: 12px; min-height: 44px; }
+.invite-banner { margin: 16px 0 0; padding: 14px 16px; border-radius: 12px; background: rgba(255, 210, 63, .12); border: 2px solid var(--you); font-weight: 500; }
+.invite-banner b { color: var(--you); }
+.search-options { max-width: 420px; margin: 24px auto 16px; text-align: center; }
+.search-options .btn.big { margin-top: 8px; }
+.invite-card { max-width: 460px; margin: 18px auto; text-align: left; }
+.invite-card input { font-family: var(--body); font-size: .95rem; }
+.row-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+.row-2 .btn { text-align: center; text-decoration: none; }
+.whatsapp { background: #25d366; color: #0b2d18; }
+.ghost-tag { font-size: .7em; color: var(--muted); font-weight: 500; }
+.ghost-note { background: var(--panel); border: 1px dashed var(--line); border-radius: 12px; padding: 10px 14px; margin: 0 0 12px; color: var(--muted); font-size: .9rem; }

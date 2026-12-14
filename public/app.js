@@ -177,32 +177,172 @@
     if (isCustom) customInput.focus();
   });
   $('#name-input').value = store.get('rd_name', '');
+  $('#share-rant').checked = store.get('rd_share', false);
 
   let lastSearch = null;
+  // Everything the server needs to know about you, sent with every way of starting a duel.
+  function withPlayer(search) {
+    return Object.assign({ desi: IN_PAKISTAN, tz: deviceZone, showFlag: showFlagBox.checked, shareRant: $('#share-rant').checked }, search);
+  }
+
+  // After 15 seconds of searching, offer a past ranter or a friend link.
+  let searchOfferTimer = null;
+  function showSearch(title) {
+    $('#search-title').textContent = title;
+    $('#search-sub').textContent = 'Keep this tab open. Share the site with a friend to get matched faster.';
+    $('#search-options').hidden = true;
+    clearTimeout(searchOfferTimer);
+    searchOfferTimer = setTimeout(() => { if (current === 'search') $('#search-options').hidden = false; }, 15000);
+    show('search');
+  }
+
   function findDuel(search) {
     lastSearch = search;
     if (!socket.connected) socket.connect();
-    socket.emit('find_duel', Object.assign({ desi: IN_PAKISTAN, tz: deviceZone, showFlag: showFlagBox.checked }, search));
-    $('#search-title').textContent = search.topic
-      ? `Finding someone to rant about "${search.topic}"…`
-      : 'Looking for someone who\'s also suffering…';
-    show('search');
+    socket.emit('find_duel', withPlayer(search));
+    showSearch(search.topic ? `Finding someone to rant about "${search.topic}"…` : 'Looking for someone who\'s also suffering…');
+  }
+
+  // Reads the name and topic from the form. Returns null (and focuses the box) if something's missing.
+  function readForm() {
+    const name = $('#name-input').value.trim();
+    if (!name) { $('#name-input').focus(); return null; }
+    let topic = topicSelect.value;
+    if (topic === CUSTOM) {
+      topic = customInput.value.trim();
+      if (!topic) { customInput.focus(); return null; }
+    }
+    store.set('rd_name', name);
+    store.set('rd_share', $('#share-rant').checked);
+    return { name, topic };
   }
 
   $('#find-form').addEventListener('submit', (e) => {
     e.preventDefault();
-    const name = $('#name-input').value.trim();
-    if (!name) return;
-    let topic = topicSelect.value;
-    if (topic === CUSTOM) {
-      topic = customInput.value.trim();
-      if (!topic) { customInput.focus(); return; }
-    }
-    store.set('rd_name', name);
-    findDuel({ name, topic });
+    const f = readForm();
+    if (!f) return;
+    if (pendingInvite) { joinInvite(f.name); return; }
+    findDuel(f);
   });
 
-  $('#cancel-search').addEventListener('click', () => { socket.emit('cancel_search'); goHome(); });
+  $('#cancel-search').addEventListener('click', () => { clearTimeout(searchOfferTimer); socket.emit('cancel_search'); goHome(); });
+
+  // ---------- Duel a past ranter ----------
+  function ghostDuel(search) {
+    lastSearch = search;
+    if (!socket.connected) socket.connect();
+    socket.emit('ghost_duel', withPlayer(search));
+    showSearch('Finding a past ranter for you…');
+  }
+  $('#ghost-btn').addEventListener('click', () => { const f = readForm(); if (f) ghostDuel(f); });
+  $('#search-ghost').addEventListener('click', () => ghostDuel(lastSearch || { name: $('#name-input').value.trim() || 'Anonymous', topic: '' }));
+  socket.on('no_past_rants', () => {
+    $('#search-sub').textContent = 'No past rants available for that topic yet, so we put you back in the queue.';
+    $('#search-options').hidden = true;
+  });
+
+  // ---------- Challenge a friend ----------
+  let inviteLink = '';
+  function createInvite(search) {
+    lastSearch = search;
+    if (!socket.connected) socket.connect();
+    socket.emit('create_invite', withPlayer(search));
+  }
+  $('#invite-btn').addEventListener('click', () => { const f = readForm(); if (f) createInvite(f); });
+  $('#search-invite').addEventListener('click', () => {
+    clearTimeout(searchOfferTimer);
+    socket.emit('cancel_search');
+    createInvite(lastSearch || { name: $('#name-input').value.trim() || 'Anonymous', topic: '' });
+  });
+  socket.on('invite_created', ({ code, minutes }) => {
+    inviteLink = location.origin + '/?duel=' + code;
+    $('#invite-link').value = inviteLink;
+    const msg = `I challenge you to a Rant Duel 🥊 Who suffered more? ${inviteLink}`;
+    $('#invite-wa').href = 'https://wa.me/?text=' + encodeURIComponent(msg);
+    $('#invite-share').hidden = !navigator.share;
+    $('#invite-sub').textContent = `The duel starts as soon as they open it and tap Accept. The link works for ${minutes} minutes.`;
+    $('#invite-status').textContent = 'Waiting for your friend… You can switch apps to send it; we\'ll keep your spot.';
+    if (current !== 'invite') show('invite');
+  });
+  $('#invite-copy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(inviteLink); $('#invite-status').textContent = '✅ Link copied! Paste it to your friend.'; }
+    catch (e) { $('#invite-link').select(); $('#invite-status').textContent = 'Select the link above and copy it.'; }
+  });
+  $('#invite-share').addEventListener('click', () => {
+    navigator.share({ title: 'Rant Duel', text: 'I challenge you to a Rant Duel 🥊 Who suffered more?', url: inviteLink }).catch(() => {});
+  });
+  $('#invite-cancel').addEventListener('click', () => { socket.emit('cancel_invite'); goHome(); });
+  socket.on('invite_expired', () => {
+    if (current === 'invite') ended('⌛', 'Your challenge link expired', 'Nobody opened it in time. Make a new one and send it again!');
+  });
+
+  // Opening someone's link: ?duel=code
+  let pendingInvite = null;
+  const inviteMatch = location.search.match(/[?&]duel=([a-z0-9]{6})\b/i);
+  if (inviteMatch) pendingInvite = inviteMatch[1].toLowerCase();
+  function clearInvite(message) {
+    pendingInvite = null;
+    try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+    $('#find-btn').textContent = '🥊 Find a duel';
+    $('#topic-select').disabled = false;
+    $('#invite-btn').hidden = false;
+    $('#ghost-btn').hidden = false;
+    const b = $('#invite-banner');
+    b.textContent = message || '';
+    b.hidden = !message;
+  }
+  function joinInvite(name) {
+    lastSearch = { name, topic: '' };
+    socket.emit('join_invite', withPlayer({ code: pendingInvite, name }));
+    showSearch('Joining your friend\'s duel…');
+    $('#search-options').hidden = true;
+    clearTimeout(searchOfferTimer);
+  }
+  socket.on('invite_info', (info) => {
+    if (!pendingInvite) return;
+    if (!info.ok) { clearInvite('⌛ That challenge link has expired or was already used. You can still find a random duel!'); return; }
+    const b = $('#invite-banner');
+    b.replaceChildren('🥊 ', el('b', null, info.name || 'Your friend'), ' challenged you to a Rant Duel' + (info.topic ? ` about "${info.topic}"` : '') + '! Enter your name and tap Accept.');
+    b.hidden = false;
+    $('#find-btn').textContent = '🥊 Accept challenge';
+    $('#topic-select').disabled = true;
+    $('#invite-btn').hidden = true;
+    $('#ghost-btn').hidden = true;
+  });
+  socket.on('invite_invalid', () => {
+    clearInvite('⌛ That challenge link has expired or was already used. You can still find a random duel!');
+    goHome();
+  });
+  socket.on('invite_waiting', ({ name }) => {
+    $('#search-title').textContent = `Waiting for ${name} to come back…`;
+    $('#search-sub').textContent = 'They probably switched apps to send you the link. The duel starts when they return.';
+  });
+  socket.on('connect', () => { if (pendingInvite) socket.emit('check_invite', pendingInvite); });
+
+  // ---------- Rant Hour: every day 10–11 PM Pakistan time (17:00–18:00 UTC) ----------
+  const RANT_HOUR_UTC = 17;
+  function updateRantHour() {
+    const box = $('#rant-hour');
+    const now = new Date();
+    const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), RANT_HOUR_UTC));
+    const end = new Date(start.getTime() + 60 * 60 * 1000);
+    if (now >= start && now < end) {
+      const left = Math.ceil((end - now) / 60000);
+      box.className = 'rant-hour live';
+      box.replaceChildren('🔥 ', el('b', null, 'Rant Hour is live!'), ` Most people are online now. ${left} min left.`);
+    } else {
+      const next = now < start ? start : new Date(start.getTime() + 24 * 60 * 60 * 1000);
+      const mins = Math.round((next - now) / 60000);
+      const h = Math.floor(mins / 60), m = mins % 60;
+      const at = next.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      box.className = 'rant-hour';
+      box.replaceChildren('⏰ ', el('b', null, 'Rant Hour'), ` starts in ${h ? h + 'h ' : ''}${m}m (${at} your time). That's when most people duel.`);
+    }
+    box.hidden = false;
+  }
+  updateRantHour();
+  setInterval(() => { if (current === 'home') updateRantHour(); }, 30000);
+
   $('#ended-home').addEventListener('click', goHome);
   $('#ended-again').addEventListener('click', () => { if (lastSearch) findDuel(lastSearch); else goHome(); });
 
@@ -332,7 +472,7 @@
     nameWithFlag(thThem, them.name, them.country);
     head.append(el('th'), thYou, thThem);
     table.appendChild(head);
-    addRow('', '😭 Suffering', `${levelInfo(you.level).face} ${you.suffering}`, `${levelInfo(them.level).face} ${them.suffering}`);
+    addRow('', '😭 Suffering', `${levelInfo(you.level).face} ${you.suffering}${you.autoJudged ? ' 🤖' : ''}`, `${levelInfo(them.level).face} ${them.suffering}`);
     const bonusText = (p) => p.bonuses.length ? p.bonuses.map((b) => `+${b.pts} ${b.label}`).join('\n') : '0';
     const bonus = addRow('', '⚡ Bonuses', bonusText(you), bonusText(them));
     bonus.querySelectorAll('td.you, td.them').forEach((t) => { t.style.whiteSpace = 'pre-line'; });
@@ -350,6 +490,7 @@
     }
     card.appendChild(win);
     card.appendChild(el('p', 'sc-verdict', res.verdict));
+    if (res.ghost) card.appendChild(el('p', 'sc-topic', '👻 vs a past ranter · 🤖 your rating came from the Auto-judge'));
     card.appendChild(el('div', 'sc-foot', location.host || 'RANT DUEL'));
   }
 
@@ -478,16 +619,33 @@
     box.replaceChildren(...(f ? [f, document.createTextNode(c.name)] : [document.createTextNode('(couldn\'t tell your country)')]));
   });
 
+  function ghostJudgeNote(stats) {
+    const n = $('#ghost-note-judge');
+    n.hidden = !isGhost;
+    if (!isGhost) return;
+    n.textContent = '🤖 Nobody is here to rate you, so the Auto-judge will rate your rant instead.' +
+      (stats ? ` This rant was rated by ${stats.count} player${stats.count === 1 ? '' : 's'} before (average ${stats.avg}).` : '');
+  }
+
   let countries = [null, null];
+  let isGhost = false;
   function setupDuel(data) {
     me = data.you;
     names = data.names;
     countries = data.countries || [null, null];
+    isGhost = !!data.ghost;
+    clearTimeout(searchOfferTimer);
+    if (pendingInvite) clearInvite('');
+    $('#ghost-note-rant').hidden = !isGhost;
+    $('#reaction-wrap').hidden = isGhost;
+    $('#chat-btn').hidden = isGhost;
+    $('#result-report').textContent = isGhost ? '🚩 Report this rant' : '🚩 Report this person';
+    $('#report-title').textContent = isGhost ? 'Report this rant' : 'Report this person';
     setText('.topic-text', data.topic);
     nameWithFlag($('#vs-you'), names[me], countries[me]);
-    nameWithFlag($('#vs-them'), names[1 - me], countries[1 - me]);
+    nameWithFlag($('#vs-them'), isGhost ? 'Past ranter 👻' : names[1 - me], countries[1 - me]);
     nameWithFlag($('#hud-you'), names[me], countries[me]);
-    nameWithFlag($('#hud-them'), names[1 - me], countries[1 - me]);
+    nameWithFlag($('#hud-them'), isGhost ? 'Past ranter 👻' : names[1 - me], countries[1 - me]);
     nameWithFlag($('#chat-them'), names[1 - me], countries[1 - me]);
   }
 
@@ -504,7 +662,7 @@
         rantInput.disabled = false;
         rantInput.dispatchEvent(new Event('input'));
         $('#rant-submit').disabled = false;
-        $('#rant-status').textContent = '';
+        $('#rant-status').textContent = isGhost ? '👻 The past ranter already finished theirs.' : '';
         show('rant');
         rantInput.focus();
         startTimer(p.seconds);
@@ -512,6 +670,7 @@
       case 'judge':
         $('#rate-my-rant').textContent = p.myRant;
         $('#rate-their-rant').textContent = p.theirRant;
+        ghostJudgeNote(p.ghostStats);
         buildJudge();
         $('#rate-status').textContent = '';
         show('rate');
@@ -550,7 +709,10 @@
     $('#chat-btn').disabled = false;
     $('#chat-btn').classList.remove('asked');
     $('#chat-cta-name').textContent = names[1 - me];
-    $('#result-status').textContent = 'Chat opens when you both tap it. Disappears after 5 minutes.';
+    $('#result-status').textContent = res.ghost
+      ? 'That was a past ranter. Tap New duel to face someone live, or try another past ranter.'
+      : 'Chat opens when you both tap it. Disappears after 5 minutes.';
+    $('#chat-btn').hidden = !!res.ghost;
     show('result');
     if (isNew && res.winner === me) ['🏆', '🎉', '🥊'].forEach((e, i) => setTimeout(() => floatEmoji(e), i * 250));
   }
@@ -596,7 +758,7 @@
 
   // ---------- Dropped connections ----------
   // Socket.IO reconnects by itself. While it does, show a small bar instead of an error.
-  const LIVE_SCREENS = DUEL_SCREENS.concat(['vs', 'search', 'chat', 'result']);
+  const LIVE_SCREENS = DUEL_SCREENS.concat(['vs', 'search', 'chat', 'result', 'invite']);
   function banner(text) {
     const b = $('#net-banner');
     b.textContent = text || '';
@@ -609,11 +771,15 @@
   });
   socket.io.on('reconnect_failed', () => banner('📡 Can\'t reach the arena. Check your internet.'));
 
-  socket.on('session', ({ resumed }) => {
+  socket.on('session', ({ resumed, invite }) => {
     banner('');
     if (resumed) return; // 'resume' puts you back where you were
+    if (current === 'invite') {
+      if (!invite) ended('⌛', 'Your challenge link expired', 'You were away too long, or the link ran out. Make a new one!');
+      return;
+    }
     if (current === 'search' && lastSearch) {
-      socket.emit('find_duel', Object.assign({ desi: IN_PAKISTAN, tz: deviceZone, showFlag: showFlagBox.checked }, lastSearch)); // back in the queue
+      socket.emit('find_duel', withPlayer(lastSearch)); // back in the queue
     } else if (DUEL_SCREENS.includes(current) || current === 'vs' || current === 'chat') {
       ended('📡', 'The duel ended while you were away', 'You were gone for more than a minute, so the duel was closed. Start a new one!');
     } else if (current === 'result') {
@@ -648,6 +814,7 @@
       case 'judge':
         $('#rate-my-rant').textContent = st.myRant || '';
         $('#rate-their-rant').textContent = st.theirRant || '';
+        ghostJudgeNote(st.ghostStats);
         if (current !== 'rate') { buildJudge(); $('#rate-status').textContent = ''; }
         if (st.rated) {
           $$('#levels button').forEach((b) => { b.disabled = true; });

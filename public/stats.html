@@ -129,6 +129,11 @@
         <div id="clicks"></div>
       </div>
       <div class="card wide">
+        <h2>Saved rants (used in past-ranter duels)</h2>
+        <p class="note" style="margin:0 0 10px" id="bank-summary"></p>
+        <div id="rant-bank"></div>
+      </div>
+      <div class="card wide">
         <h2>Custom topics (shown in the public slider)</h2>
         <p class="note" style="margin:0 0 10px">Hide anything offensive or about a real person. Hidden topics stop showing for everyone right away.</p>
         <div id="custom-topics"></div>
@@ -224,6 +229,8 @@
       ['Peak online ever', fmt(A.peakOnline), A.peakAt ? new Date(A.peakAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''],
       ['Chats started', fmt(A.chatsStarted), fmt(A.chatMessages) + ' messages'],
       ['Reactions', fmt(A.reactions)],
+      ['Past-ranter duels', fmt(A.ghostDuels), fmt(A.rantsSaved) + ' rants shared by players'],
+      ['Friend links', fmt(A.invitesJoined) + ' / ' + fmt(A.invitesCreated), 'joined / made'],
       ['Reports', fmt(A.reports), fmt(A.bans) + ' bans']
     ]);
 
@@ -278,6 +285,21 @@
       ['Chats started', t.chatsStarted], ['Chat messages', t.chatMessages]
     ]);
 
+    // Saved rants with hide buttons (newest 40)
+    const bank = s.rantBank || { total: 0, fromPlayers: 0, hidden: 0, latest: [] };
+    $('#bank-summary').textContent = `${fmt(bank.total)} saved (${fmt(bank.fromPlayers)} from players, the rest are starter rants), ${fmt(bank.hidden)} hidden. Reported rants are hidden automatically.`;
+    const rb = $('#rant-bank');
+    rb.replaceChildren();
+    bank.latest.forEach((r) => {
+      const row = el('div', 'ct-row' + (r.hidden ? ' hidden-topic' : ''));
+      const btn = el('button', 'ghost', r.hidden ? 'Unhide' : 'Hide');
+      btn.type = 'button';
+      btn.addEventListener('click', () => post('/api/rants/hide', { id: r.id, hidden: !r.hidden }));
+      const text = el('span', 'ct-t', (r.seed ? '[starter] ' : '') + r.topic + ': ' + r.rant);
+      row.append(text, el('span', 'ct-m', `used ${r.uses}×` + (r.avg != null ? ` · avg ${r.avg}` : '')), btn);
+      rb.appendChild(row);
+    });
+
     // Custom topics with hide buttons
     const ct = $('#custom-topics');
     ct.replaceChildren();
@@ -312,6 +334,16 @@
     $('#updated').textContent = 'Updated ' + new Date().toLocaleTimeString();
     $('#tz').textContent = 'Server time zone: ' + s.timeZone + ' · up since ' + new Date(s.serverStartedAt).toLocaleString() +
       (s.lastSavedAt ? ' · saved ' + new Date(s.lastSavedAt).toLocaleTimeString() : ' · not saved yet');
+  }
+
+  async function post(url, body) {
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { 'x-stats-key': key, 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      if (!res.ok) throw new Error('failed');
+      load();
+    } catch (e) {
+      $('#updated').textContent = 'Could not save that change. Try again.';
+    }
   }
 
   async function setHidden(topic, hidden) {

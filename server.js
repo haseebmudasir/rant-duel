@@ -12,6 +12,7 @@ const crypto = require('crypto');
 const { Server } = require('socket.io');
 const BLOCKED_WORDS = require('./blocked-words');
 const countriesTz = require('countries-and-timezones');
+const SEED_RANTS = require('./seed-rants');
 
 const PORT = process.env.PORT || 3000;
 // TIME_SCALE=0.1 makes every round 10x shorter (handy while testing).
@@ -147,7 +148,8 @@ function freshDay() {
     hourly: new Array(24).fill(0),
     visits: 0, clicks: {},
     playersPakistan: 0, playersAbroad: 0,
-    countries: {}
+    countries: {},
+    ghostDuels: 0, invitesCreated: 0, invitesJoined: 0, rantsSaved: 0
   };
 }
 let dayStats = freshDay();
@@ -215,6 +217,10 @@ function summarize(d) {
     visits: d.visits || 0,
     playersPakistan: d.playersPakistan || 0,
     playersAbroad: d.playersAbroad || 0,
+    ghostDuels: d.ghostDuels || 0,
+    invitesCreated: d.invitesCreated || 0,
+    invitesJoined: d.invitesJoined || 0,
+    rantsSaved: d.rantsSaved || 0,
     topCountries: Object.entries(d.countries || {}).sort((a, b) => b[1] - a[1]).slice(0, 15).map(([code, count]) => {
       const c = code === 'unknown' ? null : countriesTz.getCountry(code.toUpperCase());
       return { code, name: c ? c.name.replace('United States of America', 'United States') : 'Unknown or hidden', count };
@@ -246,6 +252,13 @@ function snapshot() {
     savedTo: DATA_FILE,
     lastSavedAt,
     history,
+    rantBank: {
+      total: rantBank.length,
+      fromPlayers: rantBank.filter((r) => !r.seed).length,
+      hidden: rantBank.filter((r) => r.hidden).length,
+      latest: rantBank.slice(-40).reverse().map((r) => ({ id: r.id, topic: r.topic, rant: r.rant, seed: r.seed, hidden: r.hidden, uses: r.uses,
+        avg: r.ratedCount ? Math.round((r.ratedTotal / r.ratedCount) * 10) : null, at: r.at }))
+    },
     customTopics: [...recentCustom.entries()]
       .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
       .slice(0, 50)
@@ -294,6 +307,16 @@ app.post('/api/topics/hide', express.json({ limit: '2kb' }), (req, res) => {
   pushTopics();
   saveData();
   res.json({ ok: true, hidden: hiddenTopics.has(key) });
+});
+
+// Hide or unhide a saved rant from past-ranter duels.
+app.post('/api/rants/hide', express.json({ limit: '2kb' }), (req, res) => {
+  if (!requireKey(req, res)) return;
+  const entry = rantBank.find((r) => r.id === (req.body && req.body.id));
+  if (!entry) return res.status(404).json({ error: 'No such rant.' });
+  entry.hidden = req.body.hidden !== false;
+  saveData();
+  res.json({ ok: true, hidden: entry.hidden });
 });
 
 // ---------- Custom topic slider ----------
@@ -359,7 +382,8 @@ function createRoom(a, b, topic) {
     ratings: [null, null], // ratings[i] = what player i gave their opponent
     chatWant: [false, false],
     lastMsg: [0, 0],
-    startedAt: Date.now()
+    startedAt: Date.now(),
+    ghost: !!b.isGhost
   };
   rooms.set(id, room);
   rememberCustomTopic(room.topic);
@@ -374,9 +398,11 @@ function createRoom(a, b, topic) {
     s.join(id);
     s.data.roomId = id;
     s.data.idx = i;
-    s.emit('matched', { you: i, names: room.names, countries: room.countries, topic: room.topic });
+    s.emit('matched', { you: i, names: room.names, countries: room.countries, topic: room.topic, ghost: room.ghost });
   });
+  if (room.ghost) d.ghostDuels++;
   startPhase(room, 'vs', SECONDS.vs, () => startRant(room));
+  return room;
 }
 
 function startPhase(room, phase, secs, onEnd, payload) {
@@ -400,9 +426,12 @@ function startRant(room) {
 
 function startJudge(room) {
   room.rants = room.rants.map((r) => r || '(ran out of time… the rage was too strong to type)');
+  // A past ranter can't rate you, so the Auto-judge does.
+  if (room.ghost && !room.ratings[1]) room.ratings[1] = { level: autoJudge(room.rants[0]), auto: true };
   startPhase(room, 'judge', SECONDS.judge, () => finish(room), (i) => ({
     myRant: room.rants[i],
-    theirRant: room.rants[1 - i]
+    theirRant: room.rants[1 - i],
+    ghostStats: room.ghostStats || null
   }));
 }
 
@@ -435,6 +464,7 @@ function finish(room) {
     return {
       name: room.names[p],
       country: room.countries[p],
+      autoJudged: !!rating.auto,
       level: rating.level,
       suffering, bonuses, bonusPts, total,
       misery: total,
@@ -446,7 +476,8 @@ function finish(room) {
     ? 'A perfect tie in suffering. The universe is fair for once 🤝'
     : `${room.names[winner]} suffered more. Officially.`;
 
-  room.resultData = { id: room.id, topic: room.topic, players, winner, verdict };
+  room.resultData = { id: room.id, topic: room.topic, players, winner, verdict, ghost: room.ghost };
+  afterDuelRants(room);
   room.players.forEach((s) => s.emit('result', room.resultData));
 
   const d = D();
@@ -508,6 +539,119 @@ function tooFast(room, i, ms) {
   return false;
 }
 
+// ---------- Rant bank: past rants for "Duel a past ranter" ----------
+// Only rants from players who ticked "Let my rant be used anonymously" are kept,
+// plus the starter rants in seed-rants.js. Names are never kept.
+const RANT_BANK_MAX = 3000;
+let rantBank = []; // { id, topic, rant, country, desi, pid, at, seed, hidden, ratedCount, ratedTotal, uses }
+let rantCounter = 0;
+
+function loadSeeds() {
+  SEED_RANTS.forEach((r, i) => {
+    const id = 'seed-' + (i + 1);
+    if (rantBank.some((x) => x.id === id)) return;
+    rantBank.push({
+      id, topic: r.topic, rant: clean(r.rant, LIMITS.rant), country: r.country ? { code: r.country, name: (countriesTz.getCountry(r.country.toUpperCase()) || {}).name || '' } : null,
+      desi: isDesiTopic(r.topic), pid: null, at: Date.now(), seed: true, hidden: false, ratedCount: 0, ratedTotal: 0, uses: 0
+    });
+  });
+}
+
+// Rough 1-5 score for a rant, used only when nobody is there to judge it.
+function autoJudge(rant) {
+  const t = String(rant || '');
+  if (t.length < 15) return 1;
+  let level = 2;
+  if (t.length > 120) level++;
+  if (t.length > 300) level++;
+  const letters = t.replace(/[^a-zA-Z]/g, '');
+  const caps = letters.replace(/[^A-Z]/g, '').length;
+  if ((letters.length >= 20 && caps / letters.length >= 0.3) || /!{2,}/.test(t) ||
+      /\b(worst|hate|never|always|literally|seriously|why|again|every single)\b/i.test(t)) level++;
+  return Math.max(1, Math.min(5, level));
+}
+
+function pickPastRant(socket) {
+  const want = topicKey(socket.data.topic);
+  const ok = rantBank.filter((r) => !r.hidden && (!r.pid || r.pid !== socket.data.pid) && topicSuits(r.topic, socket) &&
+    !(socket.data.seenRants || []).includes(r.id));
+  if (!ok.length) return null;
+  const sameTopic = want ? ok.filter((r) => topicKey(r.topic) === want) : [];
+  const pool = sameTopic.length ? sameTopic : ok;
+  // Prefer rants used less, with some randomness.
+  pool.sort((a, b) => a.uses - b.uses);
+  const top = pool.slice(0, Math.max(5, Math.ceil(pool.length / 3)));
+  return top[Math.floor(Math.random() * top.length)];
+}
+
+function makeGhost(entry) {
+  return {
+    id: 'ghost-' + entry.id, isGhost: true, connected: true, rantId: entry.id,
+    data: { name: 'Past ranter', country: entry.country, topic: entry.topic, desi: entry.desi },
+    emit() {}, join() {}, leave() {}, disconnect() {}
+  };
+}
+
+function startGhostDuel(socket) {
+  const entry = pickPastRant(socket);
+  if (!entry) { socket.emit('no_past_rants'); return false; }
+  entry.uses++;
+  socket.data.seenRants = (socket.data.seenRants || []).concat(entry.id).slice(-50);
+  const ghost = makeGhost(entry);
+  const room = createRoom(socket, ghost, entry.topic);
+  room.rants[1] = entry.rant;
+  room.ghostRantId = entry.id;
+  room.ghostStats = entry.ratedCount ? { count: entry.ratedCount, avg: Math.round((entry.ratedTotal / entry.ratedCount) * 10) } : null;
+  return true;
+}
+
+// After a duel: save consenting players' rants, and record ratings given to past rants.
+function afterDuelRants(room) {
+  room.players.forEach((s, i) => {
+    if (s.isGhost || !s.data.shareRant) return;
+    const text = room.rants[i];
+    if (!text || text.length < 20 || text.startsWith('(')) return;
+    rantBank.push({
+      id: 'r' + Date.now().toString(36) + (++rantCounter), topic: room.topic, rant: text, country: room.countries[i],
+      desi: !!s.data.desi, pid: s.data.pid || null, at: Date.now(), seed: false, hidden: false, ratedCount: 0, ratedTotal: 0, uses: 0
+    });
+    D().rantsSaved++;
+  });
+  if (rantBank.length > RANT_BANK_MAX) rantBank = rantBank.filter((r) => r.seed).concat(rantBank.filter((r) => !r.seed).slice(-(RANT_BANK_MAX - SEED_RANTS.length)));
+  if (room.ghost && room.ratings[0]) {
+    const entry = rantBank.find((r) => r.id === room.ghostRantId);
+    if (entry) { entry.ratedCount++; entry.ratedTotal += room.ratings[0].level; }
+  }
+}
+
+// ---------- Challenge-a-friend links ----------
+const INVITE_MS = 30 * 60 * 1000; // links work for 30 minutes
+const invites = new Map(); // code -> { code, pid, socket, data, guest, created }
+const invitesByPid = new Map();
+function newInviteCode() {
+  const chars = 'abcdefghjkmnpqrstuvwxyz23456789';
+  let code;
+  do { code = Array.from({ length: 6 }, () => chars[crypto.randomInt(chars.length)]).join(''); } while (invites.has(code));
+  return code;
+}
+function dropInvite(inv) {
+  if (!inv) return;
+  invites.delete(inv.code);
+  if (invitesByPid.get(inv.pid) === inv) invitesByPid.delete(inv.pid);
+}
+function tryStartInvite(inv) {
+  const host = inv.socket, guest = inv.guest;
+  if (!host || !host.connected || host.data.roomId || !guest || !guest.connected || guest.data.roomId) return false;
+  dropInvite(inv);
+  D().invitesJoined++;
+  createRoom(host, guest, host.data.topic);
+  return true;
+}
+setInterval(() => {
+  const now = Date.now();
+  invites.forEach((inv) => { if (now - inv.created > INVITE_MS) { if (inv.socket) inv.socket.emit('invite_expired'); dropInvite(inv); } });
+}, 60 * 1000);
+
 // ---------- Reconnecting ----------
 // Phones cut the connection when you switch apps. Instead of ending the duel, we keep
 // the player's seat for a minute and put them back where they were when they return.
@@ -528,7 +672,9 @@ function stateFor(room, i) {
     rated: room.ratings[i] !== null,
     result: room.resultData || null,
     chatWanted: room.chatWant[i],
-    theyWantChat: room.chatWant[1 - i]
+    theyWantChat: room.chatWant[1 - i],
+    ghost: room.ghost,
+    ghostStats: room.ghostStats || null
   };
 }
 
@@ -565,7 +711,18 @@ io.on('connection', (socket) => {
       resumed = true;
     }
   }
-  socket.emit('session', { resumed });
+  // Host of a friend link coming back (e.g. after switching to WhatsApp to send it).
+  const myInvite = pid && !resumed ? invitesByPid.get(pid) : null;
+  let inviteBack = false;
+  if (myInvite && myInvite.socket && myInvite.socket !== socket && !myInvite.socket.connected) {
+    Object.assign(socket.data, { name: myInvite.socket.data.name, topic: myInvite.socket.data.topic, desi: myInvite.socket.data.desi,
+      shareRant: myInvite.socket.data.shareRant, country: myInvite.socket.data.country });
+    myInvite.socket = socket;
+    socket.emit('invite_created', { code: myInvite.code, minutes: Math.max(1, Math.round((INVITE_MS - (Date.now() - myInvite.created)) / 60000)), resumed: true });
+    inviteBack = true;
+    if (tryStartInvite(myInvite)) resumed = true;
+  }
+  socket.emit('session', { resumed, invite: inviteBack });
   // Tell the page which flag we'd show, so the player can see it before choosing.
   socket.emit('your_country', countryFromTimeZone(auth.tz));
 
@@ -618,6 +775,50 @@ io.on('connection', (socket) => {
     }
   }
 
+  // Name, topic, region, flag and sharing choice, sent with every way of starting a duel.
+  function setPlayer(data) {
+    socket.data.name = clean(data.name, LIMITS.name) || 'Anonymous';
+    socket.data.topic = clean(data.topic, LIMITS.topic) || null;
+    socket.data.desi = !!data.desi;
+    socket.data.shareRant = !!data.shareRant;
+    socket.data.country = data.showFlag === false ? null : countryFromTimeZone(data.tz);
+  }
+
+  // Nobody around: duel a past ranter instead.
+  socket.on('ghost_duel', (data) => {
+    if (socket.data.roomId || bannedIps.has(ip)) return;
+    if (data && typeof data === 'object') setPlayer(data);
+    leaveQueue();
+    if (!startGhostDuel(socket)) joinQueue();
+  });
+
+  // Challenge a friend: make a private link.
+  socket.on('create_invite', (data) => {
+    if (socket.data.roomId || bannedIps.has(ip) || !socket.data.pid || !data || typeof data !== 'object') return;
+    setPlayer(data);
+    leaveQueue();
+    dropInvite(invitesByPid.get(socket.data.pid));
+    const inv = { code: newInviteCode(), pid: socket.data.pid, socket, guest: null, created: Date.now() };
+    invites.set(inv.code, inv);
+    invitesByPid.set(inv.pid, inv);
+    D().invitesCreated++;
+    socket.emit('invite_created', { code: inv.code, minutes: INVITE_MS / 60000 });
+  });
+  socket.on('cancel_invite', () => dropInvite(invitesByPid.get(socket.data.pid)));
+  socket.on('check_invite', (code) => {
+    const inv = typeof code === 'string' ? invites.get(code.toLowerCase()) : null;
+    socket.emit('invite_info', inv ? { ok: true, name: inv.socket ? inv.socket.data.name : '', topic: inv.socket ? inv.socket.data.topic : null } : { ok: false });
+  });
+  socket.on('join_invite', (data) => {
+    if (socket.data.roomId || bannedIps.has(ip) || !data || typeof data !== 'object') return;
+    const inv = typeof data.code === 'string' ? invites.get(data.code.toLowerCase()) : null;
+    if (!inv || inv.pid === socket.data.pid) { socket.emit('invite_invalid'); return; }
+    setPlayer(data);
+    leaveQueue();
+    inv.guest = socket;
+    if (!tryStartInvite(inv)) socket.emit('invite_waiting', { name: inv.socket ? inv.socket.data.name : 'your friend' });
+  });
+
   socket.on('find_duel', (data) => {
     if (socket.data.roomId || bannedIps.has(ip)) return;
     data = data || {};
@@ -626,6 +827,7 @@ io.on('connection', (socket) => {
     socket.data.topic = clean(data.topic, LIMITS.topic) || null;
     // The page tells us if the player's device is set to Pakistan time.
     socket.data.desi = !!data.desi;
+    socket.data.shareRant = !!data.shareRant;
     // Country flag: worked out from the time zone, and only if the player didn't turn it off.
     socket.data.country = data.showFlag === false ? null : countryFromTimeZone(data.tz);
     const d = D();
@@ -643,8 +845,9 @@ io.on('connection', (socket) => {
     const room = rooms.get(socket.data.roomId);
     if (!room || !DUEL_PHASES.includes(room.phase) || bannedIps.has(ip)) return;
     D().skips++;
+    const wasGhost = room.ghost;
     leaveRoom(socket, 'skip');
-    joinQueue();
+    if (!(wasGhost && startGhostDuel(socket))) joinQueue();
   });
 
   socket.on('cancel_search', () => {
@@ -674,6 +877,7 @@ io.on('connection', (socket) => {
   }));
 
   socket.on('want_chat', () => inPhase(socket, ['result'], (room, i) => {
+    if (room.ghost) return;
     if (!room.chatWant[i]) D().chatRequests++;
     room.chatWant[i] = true;
     if (room.chatWant.every(Boolean)) startChat(room);
@@ -691,6 +895,17 @@ io.on('connection', (socket) => {
     if (!room) return;
     const i = socket.data.idx;
     const other = room.players[1 - i];
+    if (room.ghost) {
+      // Reporting a past rant hides it from everyone; there's nobody to ban.
+      const entry = rantBank.find((r) => r.id === room.ghostRantId);
+      if (entry) entry.hidden = true;
+      console.warn('[REPORT past rant]', JSON.stringify({ at: new Date().toISOString(), reason: clean(reason, LIMITS.reason), id: room.ghostRantId, rant: room.rants[1] }));
+      D().reports++;
+      socket.emit('room_closed', { reason: 'reported' });
+      closeRoom(room);
+      saveData();
+      return;
+    }
     const otherIp = ipOf(other);
     console.warn('[REPORT]', JSON.stringify({
       at: new Date().toISOString(),
@@ -720,6 +935,7 @@ io.on('connection', (socket) => {
 
   socket.on('disconnect', () => {
     leaveQueue();
+    invites.forEach((inv) => { if (inv.guest === socket) inv.guest = null; });
     const room = rooms.get(socket.data.roomId);
     const idx = socket.data.idx;
     if (room && socket.data.pid && room.players[idx] === socket) {
@@ -755,7 +971,8 @@ function saveData() {
       recentCustom: [...recentCustom.entries()],
       hiddenTopics: [...hiddenTopics],
       bannedIps: [...bannedIps],
-      reportsByIp: [...reportsByIp.entries()].map(([ip, set]) => [ip, [...set]])
+      reportsByIp: [...reportsByIp.entries()].map(([ip, set]) => [ip, [...set]]),
+      rantBank
     };
     const tmp = DATA_FILE + '.tmp';
     fs.writeFileSync(tmp, JSON.stringify(data));
@@ -777,6 +994,7 @@ function loadData() {
     (data.hiddenTopics || []).forEach((k) => hiddenTopics.add(k));
     (data.bannedIps || []).forEach((ip) => bannedIps.add(ip));
     (data.reportsByIp || []).forEach(([ip, list]) => reportsByIp.set(ip, new Set(list)));
+    if (Array.isArray(data.rantBank)) rantBank = data.rantBank;
     lastSavedAt = data.savedAt || null;
     D(); // rolls the day over if the server was off at midnight
     console.log('Loaded saved stats from', DATA_FILE);
@@ -786,6 +1004,7 @@ function loadData() {
 }
 
 loadData();
+loadSeeds(); // adds any starter rants not already saved
 setInterval(saveData, 30 * 1000);
 // Azure stops the app with SIGTERM before a deploy or restart: save first.
 ['SIGTERM', 'SIGINT'].forEach((sig) => process.on(sig, () => { saveData(); process.exit(0); }));

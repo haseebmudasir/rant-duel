@@ -44,7 +44,7 @@
         <li>You'll be chatting with a <b>real stranger</b>. Never share your name, number, socials or location.</li>
         <li>Roast the situation, not the person. No hate, harassment or sexual stuff.</li>
         <li>Links, numbers and handles are removed automatically. Anyone can be reported and blocked.</li>
-        <li>Nothing is saved. Rants disappear when the duel ends.</li>
+        <li>Rants disappear when the duel ends, unless you choose to let yours be used anonymously in future duels (no name attached).</li>
       </ul>
       <button class="btn big" id="agree-btn">I'm 18+ and I agree</button>
     </div>
@@ -58,6 +58,7 @@
       <span><b id="stat-online">–</b> online</span>
       <span><b id="stat-duels">–</b> duels fought today</span>
     </div>
+    <div class="rant-hour" id="rant-hour" hidden></div>
     <p class="center-text support-top"><button class="support-pill" type="button" data-open-support data-track="support_open_home">☕ Support Rant Duel</button></p>
     <section class="topic-slider" id="topic-slider" hidden aria-label="Custom topics">
       <div class="slider-head">
@@ -67,6 +68,7 @@
       <div class="chips" id="topic-chips"></div>
       <p class="status small" id="slider-hint"></p>
     </section>
+    <div class="invite-banner" id="invite-banner" hidden></div>
     <form class="card" id="find-form">
       <label for="name-input">Your fighter name</label>
       <input id="name-input" maxlength="16" placeholder="e.g. ChaiAddict" autocomplete="off" required>
@@ -81,7 +83,13 @@
         <input type="checkbox" id="show-flag" checked data-track="flag_toggle">
         <span>Show my country flag <span id="my-flag" class="my-flag"></span></span>
       </label>
-      <button class="btn big" type="submit" data-track="find_duel">🥊 Find a duel</button>
+      <label class="check" for="share-rant">
+        <input type="checkbox" id="share-rant" data-track="share_rant_toggle">
+        <span>Let my rant be used anonymously in future duels <span class="muted small">(helps when nobody's online)</span></span>
+      </label>
+      <button class="btn big" type="submit" id="find-btn" data-track="find_duel">🥊 Find a duel</button>
+      <button class="btn ghost wide-btn" type="button" id="invite-btn">🔗 Challenge a friend</button>
+      <button class="link-btn wide-btn" type="button" id="ghost-btn">👻 Duel a past ranter</button>
     </form>
     <div class="card record" id="record"></div>
     <details class="card how">
@@ -99,8 +107,31 @@
   <section class="screen center" id="screen-search" hidden>
     <div class="pulse">🥊</div>
     <h2 id="search-title">Looking for someone who's also suffering…</h2>
-    <p class="muted">Keep this tab open. Share the site with a friend to get matched faster.</p>
+    <p class="muted" id="search-sub">Keep this tab open. Share the site with a friend to get matched faster.</p>
+    <div class="card search-options" id="search-options" hidden>
+      <h3>Nobody's around right now 😴</h3>
+      <p class="muted small">You can keep waiting, or:</p>
+      <button class="btn big" type="button" id="search-ghost">👻 Duel a past ranter</button>
+      <button class="btn ghost wide-btn" type="button" id="search-invite">🔗 Challenge a friend instead</button>
+    </div>
     <button class="btn ghost" id="cancel-search">Cancel</button>
+  </section>
+
+  <!-- Invite a friend -->
+  <section class="screen center" id="screen-invite" hidden>
+    <div class="pulse">🔗</div>
+    <h2>Send this link to a friend</h2>
+    <p class="muted" id="invite-sub">The duel starts as soon as they open it and tap Accept.</p>
+    <div class="card invite-card">
+      <input id="invite-link" readonly aria-label="Your challenge link">
+      <div class="row-2">
+        <button class="btn" type="button" id="invite-copy">📋 Copy link</button>
+        <a class="btn whatsapp" id="invite-wa" target="_blank" rel="noopener" data-track="invite_whatsapp">WhatsApp</a>
+      </div>
+      <button class="btn ghost wide-btn" type="button" id="invite-share" hidden>📤 Share…</button>
+      <p class="status small" id="invite-status">Waiting for your friend… You can switch apps to send it; we'll keep your spot.</p>
+    </div>
+    <button class="btn ghost" id="invite-cancel">Cancel</button>
   </section>
 
   <!-- VS -->
@@ -118,6 +149,7 @@
   <section class="screen" id="screen-rant" hidden>
     <p class="round">STEP 1 OF 2 · THE RANT</p>
     <h2>Rant about: <span class="topic-text accent"></span></h2>
+    <p class="ghost-note" id="ghost-note-rant" hidden>👻 You're up against a <b>past ranter</b>. They wrote theirs earlier, so take your time. Skip gives you a different one.</p>
     <textarea id="rant-input" maxlength="600" placeholder="Let it all out. CAPS LOCK is worth bonus points…"></textarea>
     <div class="input-meta"><span id="rant-count">0/600</span><span id="caps-meter"></span></div>
     <button class="btn big" id="rant-submit">Submit</button>
@@ -132,9 +164,12 @@
       <div class="rant-card you"><span class="who">Your rant</span><p id="rate-my-rant"></p></div>
       <div class="rant-card them"><span class="who">Their rant</span><p id="rate-their-rant"></p></div>
     </div>
-    <p class="muted small center-text">React while you read. They'll see it live 👇</p>
-    <div class="reactions" id="reaction-bar" aria-label="Send a reaction"></div>
+    <div id="reaction-wrap">
+      <p class="muted small center-text">React while you read. They'll see it live 👇</p>
+      <div class="reactions" id="reaction-bar" aria-label="Send a reaction"></div>
+    </div>
     <div class="card judge">
+      <p class="ghost-note" id="ghost-note-judge" hidden></p>
       <h3>How much did they suffer?</h3>
       <div class="levels" id="levels" role="radiogroup" aria-label="Suffering level"></div>
       <p class="muted small">Higher rating = more points for them. Whoever suffered more wins.</p>
@@ -154,7 +189,7 @@
       <button class="btn ghost wide" id="again-btn">🥊 New duel</button>
     </div>
     <button class="btn ghost support-btn" type="button" data-open-support data-track="support_open_result">☕ Enjoyed it? Support Rant Duel</button>
-    <p class="center-text"><button class="link-btn danger" data-action="report" data-track="report_open">🚩 Report this person</button></p>
+    <p class="center-text"><button class="link-btn danger" data-action="report" data-track="report_open" id="result-report">🚩 Report this person</button></p>
   </section>
 
   <!-- Chat -->
@@ -211,7 +246,7 @@
   <!-- Report modal -->
   <div class="modal" id="report-modal" hidden>
     <form class="card" id="report-form">
-      <h3>Report this person</h3>
+      <h3 id="report-title">Report this person</h3>
       <p class="muted small">This ends the duel right away. People reported by several others get blocked.</p>
       <label class="radio"><input type="radio" name="reason" value="Harassment or hate" checked> Harassment or hate</label>
       <label class="radio"><input type="radio" name="reason" value="Sexual content"> Sexual content</label>
