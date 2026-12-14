@@ -8,12 +8,20 @@
   const $ = (s) => document.querySelector(s);
   const $$ = (s) => document.querySelectorAll(s);
 
-  const TOPICS = [
-    'University life', 'Office life', 'Load-shedding', 'Relatives at weddings',
-    'Group projects', 'Traffic', 'My phone battery', 'Monday mornings',
-    'Situationships', 'Slow WiFi', 'Exams', 'Group chats', 'Customer service',
-    'Food delivery', 'Neighbours', 'Siblings'
-  ];
+  // Keep in step with TOPICS in server.js (the server picks from that list for "Random").
+  const TOPIC_GROUPS = {
+    'Desi life': ['Load-shedding', 'Relatives at weddings', 'Rishta aunties', 'Careem & Bykea rides',
+      'PTCL internet', 'Desi parents', 'Gas shortage in winter', 'Water tanker drama',
+      'Petrol prices', 'Shaadi season', 'Traffic in Karachi & Lahore'],
+    'Study & work': ['University life', 'Group projects', 'Exams', 'Online classes', 'Office life',
+      'Job hunting', 'Interviews', 'Meetings that could be emails', 'My boss', 'Internships'],
+    'Everyday life': ['Monday mornings', 'Slow WiFi', 'My phone battery', 'Food delivery', 'Customer service',
+      'Group chats', 'Neighbours', 'Siblings', 'Roommates', 'Situationships', 'Dating apps',
+      'Being left on read', 'Public transport', 'Airports & flights', 'Gym people',
+      'Spoilers', 'Bad haircuts', 'Software updates', 'Weather', 'Rent', 'Landlords',
+      'Self-checkout machines', 'Autocorrect', 'People who walk slowly', 'Loud chewers']
+  };
+  const CUSTOM = '__custom';
   const LEVELS = [
     { level: 1, face: '😐', label: 'Mild' },
     { level: 2, face: '😕', label: 'Annoying' },
@@ -21,13 +29,6 @@
     { level: 4, face: '😭', label: 'Tragic' },
     { level: 5, face: '💀', label: 'Destroyed' }
   ];
-  const BADGES = {
-    hilarious: '😂 Hilarious',
-    dramatic: '🎭 Dramatic',
-    petty: '🤏 Petty',
-    valid: '✅ Valid',
-    clown: '🤡 Clown behaviour'
-  };
   const levelInfo = (n) => LEVELS.find((l) => l.level === n) || LEVELS[2];
   const REACTIONS = ['😭', '💀', '😂', '😤', '🤡', '🫡', '😱', '🙄'];
   const DUEL_SCREENS = ['rant', 'rate'];
@@ -94,13 +95,13 @@
     const r = store.get('rd_record', { wins: 0, losses: 0, draws: 0, best: 0, streak: 0 });
     const box = $('#record');
     box.replaceChildren();
-    [['wins', 'Wins'], ['losses', 'Losses'], ['draws', 'Draws'], ['best', 'Best misery']].forEach(([k, label]) => {
+    [['wins', 'Wins'], ['losses', 'Losses'], ['draws', 'Draws'], ['best', 'Best score']].forEach(([k, label]) => {
       const d = el('div');
       d.append(el('b', null, String(r[k])), el('span', null, label));
       box.appendChild(d);
     });
     if (r.streak >= 2) {
-      const s = el('p', 'muted small center-text', `🔥 ${r.streak}-duel misery streak`);
+      const s = el('p', 'muted small center-text', `🔥 ${r.streak}-duel win streak`);
       s.style.gridColumn = '1 / -1';
       s.style.margin = '4px 0 0';
       box.appendChild(s);
@@ -132,21 +133,55 @@
 
   const topicSelect = $('#topic-select');
   topicSelect.appendChild(new Option('🎲 Random topic', ''));
-  TOPICS.forEach((t) => topicSelect.appendChild(new Option(t, t)));
+  topicSelect.appendChild(new Option('✏️ Write my own topic…', CUSTOM));
+  Object.entries(TOPIC_GROUPS).forEach(([group, list]) => {
+    const g = document.createElement('optgroup');
+    g.label = group;
+    list.forEach((t) => g.appendChild(new Option(t, t)));
+    topicSelect.appendChild(g);
+  });
+  const customInput = $('#custom-topic');
+  topicSelect.addEventListener('change', () => {
+    const isCustom = topicSelect.value === CUSTOM;
+    $('#custom-topic-wrap').hidden = !isCustom;
+    customInput.required = isCustom;
+    if (isCustom) customInput.focus();
+  });
   $('#name-input').value = store.get('rd_name', '');
+
+  let lastSearch = null;
+  function findDuel(search) {
+    lastSearch = search;
+    if (!socket.connected) socket.connect();
+    socket.emit('find_duel', search);
+    $('#search-title').textContent = 'Looking for someone who\'s also suffering…';
+    show('search');
+  }
 
   $('#find-form').addEventListener('submit', (e) => {
     e.preventDefault();
     const name = $('#name-input').value.trim();
     if (!name) return;
+    let topic = topicSelect.value;
+    if (topic === CUSTOM) {
+      topic = customInput.value.trim();
+      if (!topic) { customInput.focus(); return; }
+    }
     store.set('rd_name', name);
-    if (!socket.connected) socket.connect();
-    socket.emit('find_duel', { name, topic: topicSelect.value });
-    show('search');
+    findDuel({ name, topic });
   });
 
   $('#cancel-search').addEventListener('click', () => { socket.emit('cancel_search'); goHome(); });
   $('#ended-home').addEventListener('click', goHome);
+  $('#ended-again').addEventListener('click', () => { if (lastSearch) findDuel(lastSearch); else goHome(); });
+
+  // Skip: drop this opponent and look for a new one right away.
+  $('#skip-btn').addEventListener('click', () => {
+    socket.emit('skip');
+    clearInterval(timerId);
+    $('#search-title').textContent = 'Skipped! Finding you a new opponent…';
+    show('search');
+  });
   $('#again-btn').addEventListener('click', () => { socket.emit('leave'); goHome(); });
 
   // ---------- Round 1: rant ----------
@@ -169,57 +204,27 @@
 
   // ---------- Round 2: rate ----------
   let pickedLevel = null;
-  let pickedBadge = null;
-  let pickedVote = null;
-
-  function updateJudgeButton() {
-    const btn = $('#rate-submit');
-    const missing = [!pickedLevel && 'a level', !pickedBadge && 'a badge', !pickedVote && 'a vote'].filter(Boolean);
-    btn.disabled = missing.length > 0;
-    btn.textContent = btn.disabled ? 'Pick ' + missing.join(', ').replace(/, ([^,]*)$/, ' and $1') : 'Lock in my judgement 🔒';
-  }
-
-  $$('#votes [data-vote]').forEach((b) => b.addEventListener('click', () => {
-    if (b.disabled) return;
-    $$('#votes [data-vote]').forEach((x) => x.setAttribute('aria-checked', 'false'));
-    b.setAttribute('aria-checked', 'true');
-    pickedVote = b.dataset.vote;
-    updateJudgeButton();
-  }));
-
-  function choiceButton(cls, content, onPick, group) {
-    const b = el('button', cls);
-    b.type = 'button';
-    b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', 'false');
-    if (typeof content === 'string') b.textContent = content; else b.append(...content);
-    b.addEventListener('click', () => {
-      group.querySelectorAll('[role=radio]').forEach((x) => x.setAttribute('aria-checked', 'false'));
-      b.setAttribute('aria-checked', 'true');
-      onPick();
-      updateJudgeButton();
-    });
-    return b;
-  }
 
   function buildJudge() {
     pickedLevel = null;
-    pickedBadge = null;
-    pickedVote = null;
-    $$('#votes [data-vote]').forEach((x) => { x.disabled = false; x.setAttribute('aria-checked', 'false'); });
     const levels = $('#levels');
-    const badges = $('#badges');
     levels.replaceChildren();
-    badges.replaceChildren();
     LEVELS.forEach((l) => {
-      levels.appendChild(choiceButton('level',
-        [el('span', 'face', l.face), el('span', 'lbl', l.label), el('span', 'pts', '+' + l.level * 10)],
-        () => { pickedLevel = l.level; }, levels));
+      const b = el('button', 'level');
+      b.type = 'button';
+      b.setAttribute('role', 'radio');
+      b.setAttribute('aria-checked', 'false');
+      b.append(el('span', 'face', l.face), el('span', 'lbl', l.label), el('span', 'pts', String(l.level * 10)));
+      b.addEventListener('click', () => {
+        levels.querySelectorAll('[role=radio]').forEach((x) => x.setAttribute('aria-checked', 'false'));
+        b.setAttribute('aria-checked', 'true');
+        pickedLevel = l.level;
+        $('#rate-submit').disabled = false;
+      });
+      levels.appendChild(b);
     });
-    Object.entries(BADGES).forEach(([key, label]) => {
-      badges.appendChild(choiceButton('badge-btn', label, () => { pickedBadge = key; }, badges));
-    });
-    updateJudgeButton();
+    $('#rate-submit').disabled = true;
+    $('#rate-submit').textContent = 'Submit';
   }
 
   function buildReactions(container) {
@@ -235,12 +240,12 @@
   buildReactions($('#reaction-bar'));
 
   $('#rate-submit').addEventListener('click', () => {
-    if (!pickedLevel || !pickedBadge || !pickedVote) return;
-    socket.emit('submit_judgement', { level: pickedLevel, badge: pickedBadge, vote: pickedVote });
-    $$('#levels button, #badges button, #votes button').forEach((b) => { b.disabled = true; });
+    if (!pickedLevel) return;
+    socket.emit('submit_judgement', { level: pickedLevel });
+    $$('#levels button').forEach((b) => { b.disabled = true; });
     $('#rate-submit').disabled = true;
-    $('#rate-submit').textContent = 'Locked 🔒';
-    $('#rate-status').textContent = 'Judgement locked. Waiting for them to judge you…';
+    $('#rate-submit').textContent = 'Submitted ✓';
+    $('#rate-status').textContent = 'Rating sent. Waiting for them to rate you…';
   });
 
   // ---------- Result ----------
@@ -262,17 +267,11 @@
     head.append(el('th'), el('th', 'you', you.name), el('th', 'them', them.name));
     table.appendChild(head);
     addRow('', '😭 Suffering', `${levelInfo(you.level).face} ${you.suffering}`, `${levelInfo(them.level).face} ${them.suffering}`);
-    addRow('', '🗳️ Verdict vote', you.verdictPts ? '+' + you.verdictPts : '0', them.verdictPts ? '+' + them.verdictPts : '0');
     const bonusText = (p) => p.bonuses.length ? p.bonuses.map((b) => `+${b.pts} ${b.label}`).join('\n') : '0';
     const bonus = addRow('', '⚡ Bonuses', bonusText(you), bonusText(them));
     bonus.querySelectorAll('td.you, td.them').forEach((t) => { t.style.whiteSpace = 'pre-line'; });
     addRow('total', 'TOTAL', String(you.total), String(them.total));
     card.appendChild(table);
-
-    const badges = el('p', 'sc-badge');
-    const name = (p) => el('b', null, p.name);
-    badges.append(name(you), ' got ', el('b', null, BADGES[you.badge] || '–'), ' · ', name(them), ' got ', el('b', null, BADGES[them.badge] || '–'));
-    card.appendChild(badges);
 
     const win = el('div', 'sc-winner');
     if (res.winner === null) {
@@ -290,9 +289,9 @@
 
   function shareText(res) {
     const you = res.players[me];
-    if (res.winner === null) return `My Rant Duel about "${res.topic}" ended in a draw 🤝 Misery index: ${you.misery}/100. Who suffered more? Fight me 🥊`;
-    if (res.winner === me) return `I just won a Rant Duel 🏆 "${you.title}". Misery index: ${you.misery}/100 on "${res.topic}". Think you've suffered more? 🥊`;
-    return `I lost a Rant Duel 😭 Someone suffered more than me about "${res.topic}" (my misery index: ${you.misery}/100). Your turn 🥊`;
+    if (res.winner === null) return `My Rant Duel about "${res.topic}" ended in a perfect tie 🤝 (${you.total} points each). Who suffered more? Fight me 🥊`;
+    if (res.winner === me) return `I just won a Rant Duel 🏆 "${you.title}" with ${you.total} points on "${res.topic}". Think you've suffered more? 🥊`;
+    return `I lost a Rant Duel 😭 Someone suffered more than me about "${res.topic}" (I scored ${you.total}). Your turn 🥊`;
   }
 
   $('#share-btn').addEventListener('click', () => {
@@ -313,7 +312,8 @@
   $('#chat-btn').addEventListener('click', () => {
     socket.emit('want_chat');
     $('#chat-btn').disabled = true;
-    $('#result-status').textContent = 'Asked to chat. If they tap "Let\'s talk" too, the chat opens.';
+    $('#chat-btn').classList.remove('asked');
+    $('#result-status').textContent = `Waiting for ${names[1 - me]} to tap chat too…`;
   });
 
   // ---------- Chat ----------
@@ -331,15 +331,11 @@
   });
   $('#chat-leave').addEventListener('click', () => { socket.emit('leave'); goHome(); });
 
-  // ---------- Forfeit & report ----------
+  // ---------- Report ----------
   document.addEventListener('click', (e) => {
     const b = e.target.closest('[data-action]');
     if (!b) return;
     if (b.dataset.action === 'report') $('#report-modal').hidden = false;
-    if (b.dataset.action === 'forfeit') {
-      socket.emit('leave');
-      ended('🏳️', 'You forfeited', 'No shame. Some days the suffering is too much to even rant about.');
-    }
   });
   $('#report-cancel').addEventListener('click', () => { $('#report-modal').hidden = true; });
   $('#report-form').addEventListener('submit', (e) => {
@@ -418,13 +414,16 @@
     saveResult(res);
     renderScorecard(res);
     $('#chat-btn').disabled = false;
-    $('#result-status').textContent = '';
+    $('#chat-btn').classList.remove('asked');
+    $('#chat-cta-name').textContent = names[1 - me];
+    $('#result-status').textContent = 'Chat opens when you both tap it. Disappears after 5 minutes.';
     show('result');
     if (res.winner === me) ['🏆', '🎉', '🥊'].forEach((e, i) => setTimeout(() => floatEmoji(e), i * 250));
   });
 
   socket.on('chat_request', () => {
-    $('#result-status').textContent = `💬 ${names[1 - me]} wants to talk! Tap "Let's talk" to open the chat.`;
+    $('#result-status').textContent = `💬 ${names[1 - me]} wants to chat! Tap the button to start.`;
+    $('#chat-btn').classList.add('asked');
   });
 
   socket.on('chat_expired', () => {
@@ -434,16 +433,18 @@
 
   socket.on('chat_msg', (m) => addMsg(m.from === me ? 'you' : 'them', m.text));
 
-  socket.on('opponent_left', () => {
+  socket.on('opponent_left', ({ reason } = {}) => {
     if (current === 'result') {
       $('#chat-btn').disabled = true;
+      $('#chat-btn').classList.remove('asked');
       $('#result-status').textContent = `${names[1 - me]} has left the arena.`;
     } else if (current === 'chat') {
       addMsg('sys', `${names[1 - me]} left the chat.`);
       $('#chat-input').disabled = true;
       clearInterval(timerId);
     } else if (DUEL_SCREENS.includes(current) || current === 'vs') {
-      ended('🏃', 'Your opponent ran away', `${names[1 - me]} left mid-duel. Clearly they couldn't handle your suffering.`);
+      if (reason === 'skip') ended('⏭️', `${names[1 - me]} skipped`, 'Their loss. Find another duel and keep the rage going.');
+      else ended('🏃', 'Your opponent ran away', `${names[1 - me]} left mid-duel. Clearly they couldn't handle your suffering.`);
     }
   });
 

@@ -266,3 +266,13 @@ textarea.short { min-height: 110px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* Skip, custom topic, chat call-to-action */
+.skip-btn { width: 100%; margin-top: 4px; color: var(--muted); }
+.skip-btn:hover { color: var(--text); }
+optgroup { color: var(--muted); font-style: normal; }
+.chat-cta { background: var(--them); color: #fff; font-size: 1.3rem; padding: 20px; margin: 0 0 8px; box-shadow: 5px 5px 0 var(--you); }
+.chat-cta.asked { animation: nudge 1s ease-in-out infinite; }
+.chat-cta:disabled { box-shadow: none; }
+@keyframes nudge { 50% { transform: scale(1.03); } }
+.result-actions .wide { grid-column: 1 / -1; }

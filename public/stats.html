@@ -99,7 +99,7 @@
         <div class="hour-labels" id="hour-labels"></div>
       </div>
       <div class="card">
-        <h2>Where people quit mid-duel</h2>
+        <h2>Where people quit or skip</h2>
         <div class="rows" id="dropoff"></div>
       </div>
       <div class="card">
@@ -212,12 +212,12 @@
     });
 
     rows($('#dropoff'), [
-      ['VS screen', t.abandonedIn.vs || 0], ['Rant', t.abandonedIn.rant || 0], ['Judgement', t.abandonedIn.judge || 0]
+      ['VS screen', t.abandonedIn.vs || 0], ['Rant', t.abandonedIn.rant || 0], ['Judgement', t.abandonedIn.judge || 0],
+      ['Skipped', t.skips || 0]
     ]);
     rows($('#topics'), t.topTopics.map((x) => [x.topic, x.count]), true);
     rows($('#verdicts'), [
-      ['Clear winner', t.verdicts.decisive], ['Draw', t.verdicts.draw], ['Unanimous vote', t.verdicts.unanimous],
-      ['Petty draw 🤡', t.verdicts.petty], ['Wholesome 🤝', t.verdicts.wholesome], ['Nobody voted', t.verdicts.noVotes]
+      ['Clear winner', t.verdicts.decisive], ['Tie', t.verdicts.draw]
     ], true);
     rows($('#social'), [
       ['Reactions sent', t.reactions], ['Chat requests', t.chatRequests],

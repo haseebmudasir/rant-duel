@@ -29,31 +29,36 @@ app.get('/health', (req, res) => res.send('ok'));
 
 // ---------- Settings ----------
 const SECONDS = { vs: 4, rant: 180, judge: 60, chat: 300 };
-const LIMITS = { name: 16, rant: 600, chat: 300, reason: 60 };
-// Judgement: each player taps a suffering level (1-5), gives the other's rant a badge, and votes.
+const LIMITS = { name: 16, topic: 40, rant: 600, chat: 300, reason: 60 };
+// Judgement: each player rates the other's suffering on a 1-5 scale.
 const LEVELS = [1, 2, 3, 4, 5]; // worth 10, 20, 30, 40, 50 points
-const BADGES = ['hilarious', 'dramatic', 'petty', 'valid', 'clown'];
 const REACTIONS = ['😭', '💀', '😂', '😤', '🤡', '🫡', '😱', '🙄'];
 const REPORTS_TO_BAN = 3;
+// Used when a player picks "Random topic". Players can also type their own.
 const TOPICS = [
-  'University life', 'Office life', 'Load-shedding', 'Relatives at weddings',
-  'Group projects', 'Traffic', 'My phone battery', 'Monday mornings',
-  'Situationships', 'Slow WiFi', 'Exams', 'Group chats', 'Customer service',
-  'Food delivery', 'Neighbours', 'Siblings'
+  // Desi life
+  'Load-shedding', 'Relatives at weddings', 'Rishta aunties', 'Careem & Bykea rides',
+  'PTCL internet', 'Desi parents', 'Gas shortage in winter', 'Water tanker drama',
+  'Petrol prices', 'Shaadi season', 'Traffic in Karachi & Lahore',
+  // Study & work
+  'University life', 'Group projects', 'Exams', 'Online classes', 'Office life',
+  'Job hunting', 'Interviews', 'Meetings that could be emails', 'My boss', 'Internships',
+  // Everyday global
+  'Monday mornings', 'Slow WiFi', 'My phone battery', 'Food delivery', 'Customer service',
+  'Group chats', 'Neighbours', 'Siblings', 'Roommates', 'Situationships', 'Dating apps',
+  'Being left on read', 'Public transport', 'Airports & flights', 'Gym people',
+  'Spoilers', 'Bad haircuts', 'Software updates', 'Weather', 'Rent', 'Landlords',
+  'Self-checkout machines', 'Autocorrect', 'People who walk slowly', 'Loud chewers'
 ];
-// Winner's title comes from the badge their opponent gave them.
+// Title the winner gets, from how their opponent rated their suffering.
 const TITLES = {
-  hilarious: 'Comedic Sufferer',
-  dramatic: 'Drama Royalty',
-  petty: 'Petty Champion',
-  valid: 'Rightfully Furious',
-  clown: 'Certified Clown 🤡'
+  1: 'Living the Dream',
+  2: 'Mildly Wronged',
+  3: 'Professional Sufferer',
+  4: 'Tragic Legend',
+  5: 'Certified Most Suffering'
 };
-// Scoring (out of 100):
-//   suffering rating from opponent: 10-50
-//   opponent votes that you suffered more: +30
-//   bonuses: CAPS rage +10, speed +5, "!!!" +5
-const VERDICT_POINTS = 30;
+// Scoring: suffering rating from opponent (10-50) + bonuses (CAPS rage +10, speed +5, "!!!" +5).
 
 // ---------- Text cleaning ----------
 const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -106,10 +111,10 @@ function freshDay() {
     day: today(),
     searches: 0, cancelledSearches: 0, waitMsTotal: 0, waitCount: 0,
     duelsStarted: 0, duelsFinished: 0, durationMsTotal: 0,
-    abandoned: 0, abandonedIn: { vs: 0, rant: 0, judge: 0 },
+    abandoned: 0, abandonedIn: { vs: 0, rant: 0, judge: 0 }, skips: 0,
     topics: {},
     miseryTotal: 0, miseryCount: 0, maxMisery: 0,
-    verdicts: { decisive: 0, draw: 0, petty: 0, wholesome: 0, unanimous: 0, noVotes: 0 },
+    verdicts: { decisive: 0, draw: 0 },
     chatRequests: 0, chatsStarted: 0, chatMessages: 0, reactions: 0,
     reports: 0, bans: 0,
     peakOnline: 0, peakAt: null,
@@ -139,6 +144,7 @@ function summarize(d) {
     avgDurationSec: avg(d.durationMsTotal / 1000, d.duelsFinished),
     abandoned: d.abandoned,
     abandonedIn: d.abandonedIn,
+    skips: d.skips,
     topTopics: Object.entries(d.topics).sort((a, b) => b[1] - a[1]).slice(0, 8).map(([topic, count]) => ({ topic, count })),
     avgMisery: avg(d.miseryTotal, d.miseryCount),
     maxMisery: d.maxMisery,
@@ -218,7 +224,6 @@ function createRoom(a, b) {
     rants: [null, null],
     rantAt: [null, null],
     ratings: [null, null], // ratings[i] = what player i gave their opponent
-    votes: [null, null], // votes[i] = index of who player i says suffered more
     chatWant: [false, false],
     lastMsg: [0, 0],
     startedAt: Date.now()
@@ -284,32 +289,25 @@ function bonusesFor(room, p) {
 function finish(room) {
   clearTimeout(room.timer);
   room.phase = 'result';
-  room.ratings = room.ratings.map((r) => r || { level: 3, badge: null });
+  room.ratings = room.ratings.map((r) => r || { level: 3 });
   const players = [0, 1].map((p) => {
     const rating = room.ratings[1 - p];
     const suffering = baseScore(room, p);
-    const verdictPts = room.votes[1 - p] === p ? VERDICT_POINTS : 0;
     const bonuses = bonusesFor(room, p);
     const bonusPts = bonuses.reduce((s, b) => s + b.pts, 0);
-    const total = Math.min(100, suffering + verdictPts + bonusPts);
+    const total = suffering + bonusPts;
     return {
       name: room.names[p],
       level: rating.level,
-      badge: rating.badge,
-      suffering, verdictPts, bonuses, bonusPts, total,
+      suffering, bonuses, bonusPts, total,
       misery: total,
-      title: TITLES[rating.badge] || (rating.level >= 4 ? 'Certified Most Suffering' : 'Brave Sufferer')
+      title: TITLES[rating.level]
     };
   });
-
-  const [v0, v1] = room.votes;
-  let winner = players[0].total > players[1].total ? 0 : players[1].total > players[0].total ? 1 : null;
-  let verdict;
-  if (v0 === null && v1 === null) verdict = 'Nobody voted. Too tired to even judge 😴';
-  else if (v0 === 0 && v1 === 1) { verdict = 'PETTY DRAW 🤡 Both refused to admit the other had it worse.'; winner = null; }
-  else if (v0 === 1 && v1 === 0) verdict = 'WHOLESOME 🤝 Both think the other one suffered more.';
-  else if (v0 === v1) verdict = `UNANIMOUS: both agree ${room.names[v0]} suffered more.`;
-  else { const v = v0 !== null ? v0 : v1; verdict = `${room.names[v]} got a vote for suffering more.`; }
+  const winner = players[0].total > players[1].total ? 0 : players[1].total > players[0].total ? 1 : null;
+  const verdict = winner === null
+    ? 'A perfect tie in suffering. The universe is fair for once 🤝'
+    : `${room.names[winner]} suffered more. Officially.`;
 
   room.players.forEach((s) => s.emit('result', { topic: room.topic, players, winner, verdict }));
 
@@ -318,10 +316,6 @@ function finish(room) {
   d.durationMsTotal += Date.now() - room.startedAt;
   d.topics[room.topic] = (d.topics[room.topic] || 0) + 1;
   players.forEach((p) => { d.miseryTotal += p.misery; d.miseryCount++; d.maxMisery = Math.max(d.maxMisery, p.misery); });
-  if (v0 === null && v1 === null) d.verdicts.noVotes++;
-  else if (v0 === 0 && v1 === 1) d.verdicts.petty++;
-  else if (v0 === 1 && v1 === 0) d.verdicts.wholesome++;
-  else if (v0 === v1) d.verdicts.unanimous++;
   if (winner === null) d.verdicts.draw++; else d.verdicts.decisive++;
   broadcastStats();
   // Results stay up; close the room if nobody starts a chat within 2 minutes.
@@ -349,7 +343,7 @@ function closeRoom(room) {
   rooms.delete(room.id);
 }
 
-function leaveRoom(socket) {
+function leaveRoom(socket, reason = 'left') {
   const room = rooms.get(socket.data.roomId);
   if (!room) return;
   const other = room.players[1 - socket.data.idx];
@@ -358,7 +352,7 @@ function leaveRoom(socket) {
     d.abandoned++;
     d.abandonedIn[room.phase]++;
   }
-  other.emit('opponent_left', { phase: room.phase });
+  other.emit('opponent_left', { phase: room.phase, reason });
   closeRoom(room);
 }
 
@@ -382,11 +376,7 @@ io.on('connection', (socket) => {
   if (bannedIps.has(ip)) { socket.emit('banned'); socket.disconnect(true); return; }
   broadcastStats();
 
-  socket.on('find_duel', (data) => {
-    if (socket.data.roomId || bannedIps.has(ip)) return;
-    data = data || {};
-    socket.data.name = clean(data.name, LIMITS.name) || 'Anonymous';
-    socket.data.topic = TOPICS.includes(data.topic) ? data.topic : null;
+  function joinQueue() {
     if (waiting !== socket) { D().searches++; socket.data.searchStart = Date.now(); }
     if (waiting && waiting !== socket && waiting.connected && !waiting.data.roomId) {
       const other = waiting;
@@ -396,6 +386,24 @@ io.on('connection', (socket) => {
       waiting = socket;
       socket.emit('searching');
     }
+  }
+
+  socket.on('find_duel', (data) => {
+    if (socket.data.roomId || bannedIps.has(ip)) return;
+    data = data || {};
+    socket.data.name = clean(data.name, LIMITS.name) || 'Anonymous';
+    // Any topic is allowed: one from the list or one the player typed.
+    socket.data.topic = clean(data.topic, LIMITS.topic) || null;
+    joinQueue();
+  });
+
+  // Skip: leave this opponent and look for a new one straight away.
+  socket.on('skip', () => {
+    const room = rooms.get(socket.data.roomId);
+    if (!room || !DUEL_PHASES.includes(room.phase) || bannedIps.has(ip)) return;
+    D().skips++;
+    leaveRoom(socket, 'skip');
+    joinQueue();
   });
 
   socket.on('cancel_search', () => {
@@ -419,11 +427,7 @@ io.on('connection', (socket) => {
   socket.on('submit_judgement', (data) => inPhase(socket, ['judge'], (room, i) => {
     if (room.ratings[i] !== null || !data || typeof data !== 'object') return;
     const level = Number(data.level);
-    room.ratings[i] = {
-      level: LEVELS.includes(level) ? level : 3,
-      badge: BADGES.includes(data.badge) ? data.badge : null
-    };
-    if (data.vote === 'me' || data.vote === 'them') room.votes[i] = data.vote === 'me' ? i : 1 - i;
+    room.ratings[i] = { level: LEVELS.includes(level) ? level : 3 };
     room.players[1 - i].emit('opponent_done', { what: 'judgement' });
     if (room.ratings.every((r) => r !== null)) finish(room);
   }));

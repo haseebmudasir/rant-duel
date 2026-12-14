@@ -27,7 +27,6 @@
     <div class="hud-row small">
       <span class="topic-chip">Topic: <b class="topic-text"></b></span>
       <span class="hud-actions">
-        <button class="link-btn" data-action="forfeit">🏳️ Forfeit</button>
         <button class="link-btn danger" data-action="report">🚩 Report</button>
       </span>
     </div>
@@ -63,6 +62,11 @@
       <input id="name-input" maxlength="16" placeholder="e.g. ChaiAddict" autocomplete="off" required>
       <label for="topic-select">Topic</label>
       <select id="topic-select"></select>
+      <div id="custom-topic-wrap" hidden>
+        <label for="custom-topic">Your topic</label>
+        <input id="custom-topic" maxlength="40" placeholder="e.g. People who reply 'k'" autocomplete="off">
+        <p class="muted small" style="margin:6px 0 0">Your opponent rants about this too. Keep it about situations, not real people.</p>
+      </div>
       <button class="btn big" type="submit">🥊 Find a duel</button>
     </form>
     <div class="card record" id="record"></div>
@@ -70,8 +74,9 @@
       <summary>How it works</summary>
       <ol>
         <li><b>Rant</b>: 3 minutes to vent about the topic. Your opponent does the same.</li>
-        <li><b>Judge</b>: read their rant, tap how much they suffered, give it a badge, and vote who had it worse.</li>
-        <li><b>Scorecard</b>: see how they judged you and who won. Share it, then chat if you both want to.</li>
+        <li><b>Judge</b>: read their rant and rate how much they suffered, from 10 to 50.</li>
+        <li><b>Scorecard</b>: see how they rated you and who won. Share it, then chat if you both want to.</li>
+        <li>Don't like your match? Hit <b>Skip</b> during the rant to find someone new.</li>
       </ol>
     </details>
   </section>
@@ -79,7 +84,7 @@
   <!-- Searching -->
   <section class="screen center" id="screen-search" hidden>
     <div class="pulse">🥊</div>
-    <h2>Looking for someone who's also suffering…</h2>
+    <h2 id="search-title">Looking for someone who's also suffering…</h2>
     <p class="muted">Keep this tab open. Share the site with a friend to get matched faster.</p>
     <button class="btn ghost" id="cancel-search">Cancel</button>
   </section>
@@ -101,8 +106,9 @@
     <h2>Rant about: <span class="topic-text accent"></span></h2>
     <textarea id="rant-input" maxlength="600" placeholder="Let it all out. CAPS LOCK is worth bonus points…"></textarea>
     <div class="input-meta"><span id="rant-count">0/600</span><span id="caps-meter"></span></div>
-    <button class="btn big" id="rant-submit">Submit rant</button>
+    <button class="btn big" id="rant-submit">Submit</button>
     <p class="status" id="rant-status"></p>
+    <button class="btn ghost skip-btn" id="skip-btn" type="button">⏭ Skip this opponent</button>
   </section>
 
   <!-- Round 2: rate -->
@@ -117,15 +123,8 @@
     <div class="card judge">
       <h3>How much did they suffer?</h3>
       <div class="levels" id="levels" role="radiogroup" aria-label="Suffering level"></div>
-      <h3>Give their rant a badge</h3>
-      <div class="badges" id="badges" role="radiogroup" aria-label="Badge"></div>
-      <h3>Who suffered more?</h3>
-      <div class="vote-row" id="votes" role="radiogroup" aria-label="Who suffered more">
-        <button type="button" class="btn vote you" role="radio" aria-checked="false" data-vote="me">😩 I did</button>
-        <button type="button" class="btn vote them" role="radio" aria-checked="false" data-vote="them">🫡 They did</button>
-      </div>
-      <p class="muted small">Saying "they did" gives them +30. If you both pick yourselves, it's a petty draw 🤡</p>
-      <button class="btn big" id="rate-submit" disabled>Pick a level, a badge and a vote</button>
+      <p class="muted small">Higher rating = more points for them. Whoever suffered more wins.</p>
+      <button class="btn big" id="rate-submit" disabled>Submit</button>
       <p class="status" id="rate-status"></p>
     </div>
   </section>
@@ -133,13 +132,13 @@
   <!-- Result -->
   <section class="screen" id="screen-result" hidden>
     <div id="scorecard" class="scorecard"></div>
+    <button class="btn big chat-cta" id="chat-btn">💬 Chat with <span id="chat-cta-name"></span></button>
+    <p class="status center-text" id="result-status"></p>
     <div class="result-actions">
       <button class="btn" id="share-btn">Share on X / Twitter</button>
       <button class="btn ghost" id="download-btn">Download image</button>
-      <button class="btn ghost" id="chat-btn">💬 Let's talk</button>
-      <button class="btn ghost" id="again-btn">🥊 New duel</button>
+      <button class="btn ghost wide" id="again-btn">🥊 New duel</button>
     </div>
-    <p class="status center-text" id="result-status"></p>
     <p class="center-text"><button class="link-btn danger" data-action="report">🚩 Report this person</button></p>
   </section>
 
@@ -165,7 +164,8 @@
     <div class="pulse" id="ended-emoji">🏃</div>
     <h2 id="ended-title">Duel over</h2>
     <p class="muted" id="ended-text"></p>
-    <button class="btn big" id="ended-home">Back to the arena</button>
+    <button class="btn big" id="ended-again">🥊 Find another duel</button>
+    <p><button class="link-btn" id="ended-home">Back to the arena</button></p>
   </section>
 
   <div id="reactions-layer" aria-hidden="true"></div>
