@@ -45,6 +45,18 @@
   let timerId = null;
   let lastResult = null;
 
+  // ---------- Click tracking ----------
+  // Every click on a button, link or "How it works" is counted on the stats page.
+  // Only the button's name is sent, never anything typed.
+  function track(name) {
+    if (name && /^[a-z0-9_-]{1,40}$/i.test(name)) socket.emit('track', name);
+  }
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('[data-track], button, a, summary');
+    if (!t) return;
+    track(t.dataset.track || (t.id ? t.id.replace(/-/g, '_') : ''));
+  }, true);
+
   // ---------- Helpers ----------
   function show(id) {
     current = id;
@@ -142,6 +154,7 @@
   });
   const customInput = $('#custom-topic');
   topicSelect.addEventListener('change', () => {
+    track(topicSelect.value === CUSTOM ? 'topic_write_own' : topicSelect.value ? 'topic_from_list' : 'topic_random');
     const isCustom = topicSelect.value === CUSTOM;
     $('#custom-topic-wrap').hidden = !isCustom;
     customInput.required = isCustom;
@@ -187,6 +200,7 @@
     items.forEach((it) => {
       const b = el('button', 'chip' + (it.live ? ' live' : ''));
       b.type = 'button';
+      b.dataset.track = it.live ? 'slider_live_topic' : 'slider_recent_topic';
       b.title = it.topic;
       b.append(el('span', 't', it.topic), el('span', 'm', it.meta));
       b.addEventListener('click', () => {
@@ -245,6 +259,7 @@
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', 'false');
       b.append(el('span', 'face', l.face), el('span', 'lbl', l.label), el('span', 'pts', String(l.level * 10)));
+      b.dataset.track = 'rating_' + l.level * 10;
       b.addEventListener('click', () => {
         levels.querySelectorAll('[role=radio]').forEach((x) => x.setAttribute('aria-checked', 'false'));
         b.setAttribute('aria-checked', 'true');
@@ -262,6 +277,7 @@
     REACTIONS.forEach((r) => {
       const b = el('button', null, r);
       b.type = 'button';
+      b.dataset.track = 'reaction_' + (REACTIONS.indexOf(r) + 1);
       b.setAttribute('aria-label', 'React ' + r);
       b.addEventListener('click', () => { socket.emit('react', r); floatEmoji(r); });
       container.appendChild(b);

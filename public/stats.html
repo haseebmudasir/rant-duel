@@ -95,6 +95,9 @@
     <h2>Today</h2>
     <div class="tiles" id="today"></div>
 
+    <h2 id="alltime-title">All time</h2>
+    <div class="tiles" id="alltime"></div>
+
     <div class="grid">
       <div class="card wide">
         <h2>Duels started by hour</h2>
@@ -118,19 +121,23 @@
         <div class="rows" id="social"></div>
       </div>
       <div class="card wide">
+        <h2>Every click</h2>
+        <div id="clicks"></div>
+      </div>
+      <div class="card wide">
         <h2>Custom topics (shown in the public slider)</h2>
         <p class="note" style="margin:0 0 10px">Hide anything offensive or about a real person. Hidden topics stop showing for everyone right away.</p>
         <div id="custom-topics"></div>
       </div>
       <div class="card wide">
-        <h2>Last 7 days</h2>
+        <h2>Day by day (last 30 days)</h2>
         <div id="history"></div>
       </div>
     </div>
 
     <p class="note">
-      Stats are kept in the server's memory, so they reset whenever the server restarts or redeploys.
-      "Online" counts open tabs, including people still on the home screen. Refreshes every 15 seconds.
+      Stats are saved every 30 seconds and right before each deploy or restart, so they carry over.
+      "Online" counts open tabs, including people still on the home screen. "Visits" counts each time someone opens the site after the 18+ screen. Refreshes every 15 seconds.
     </p>
   </div>
 </main>
@@ -202,6 +209,38 @@
       ['Reports', fmt(t.reports), fmt(t.bans) + ' bans']
     ]);
 
+    const A = s.allTime;
+    $('#alltime-title').textContent = 'All time · since ' + new Date(A.since).toLocaleDateString();
+    tiles($('#alltime'), [
+      ['Duels finished', fmt(A.duelsFinished), fmt(A.duelsStarted) + ' started', true],
+      ['Visits', fmt(A.visits)],
+      ['Total clicks', fmt(A.totalClicks)],
+      ['Completion rate', A.completionRate == null ? '–' : A.completionRate + '%', fmt(A.skips) + ' skips'],
+      ['Peak online ever', fmt(A.peakOnline), A.peakAt ? new Date(A.peakAt).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' }) : ''],
+      ['Chats started', fmt(A.chatsStarted), fmt(A.chatMessages) + ' messages'],
+      ['Reactions', fmt(A.reactions)],
+      ['Reports', fmt(A.reports), fmt(A.bans) + ' bans']
+    ]);
+
+    // Clicks: today and all time, side by side
+    const clickBox = $('#clicks');
+    clickBox.replaceChildren();
+    const todayMap = Object.fromEntries(t.clicks.map((c) => [c.name, c.count]));
+    const allList = A.clicks;
+    if (!allList.length) clickBox.appendChild(el('p', 'empty', 'No clicks yet.'));
+    else {
+      const ctable = el('table');
+      const chead = el('tr');
+      ['Button', 'Today', 'All time'].forEach((h) => chead.appendChild(el('th', null, h)));
+      ctable.appendChild(chead);
+      allList.forEach((c) => {
+        const tr = el('tr');
+        [c.name.replace(/_/g, ' '), fmt(todayMap[c.name] || 0), fmt(c.count)].forEach((v) => tr.appendChild(el('td', null, v)));
+        ctable.appendChild(tr);
+      });
+      clickBox.appendChild(ctable);
+    }
+
     // Hourly chart
     const hours = $('#hours');
     const labels = $('#hour-labels');
@@ -251,20 +290,21 @@
     const days = [t].concat(s.history);
     const table = el('table');
     const head = el('tr');
-    ['Day', 'Started', 'Finished', 'Completion', 'Peak online', 'Avg score', 'Chats', 'Reports'].forEach((h) => head.appendChild(el('th', null, h)));
+    ['Day', 'Visits', 'Started', 'Finished', 'Completion', 'Peak online', 'Avg score', 'Clicks', 'Reports'].forEach((h) => head.appendChild(el('th', null, h)));
     table.appendChild(head);
     days.forEach((d, i) => {
       const tr = el('tr');
-      [i === 0 ? d.day + ' (today)' : d.day, fmt(d.duelsStarted), fmt(d.duelsFinished),
+      [i === 0 ? d.day + ' (today)' : d.day, fmt(d.visits || 0), fmt(d.duelsStarted), fmt(d.duelsFinished),
         d.completionRate == null ? '–' : d.completionRate + '%', fmt(d.peakOnline),
-        d.avgMisery == null ? '–' : d.avgMisery, fmt(d.chatsStarted), fmt(d.reports)]
+        d.avgMisery == null ? '–' : d.avgMisery, fmt(d.totalClicks || 0), fmt(d.reports)]
         .forEach((v) => tr.appendChild(el('td', null, v)));
       table.appendChild(tr);
     });
     hist.appendChild(table);
 
     $('#updated').textContent = 'Updated ' + new Date().toLocaleTimeString();
-    $('#tz').textContent = 'Server time zone: ' + s.timeZone + ' · up since ' + new Date(s.serverStartedAt).toLocaleString();
+    $('#tz').textContent = 'Server time zone: ' + s.timeZone + ' · up since ' + new Date(s.serverStartedAt).toLocaleString() +
+      (s.lastSavedAt ? ' · saved ' + new Date(s.lastSavedAt).toLocaleTimeString() : ' · not saved yet');
   }
 
   async function setHidden(topic, hidden) {

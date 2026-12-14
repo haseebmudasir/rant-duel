@@ -27,7 +27,7 @@
     <div class="hud-row small">
       <span class="topic-chip">Topic: <b class="topic-text"></b></span>
       <span class="hud-actions">
-        <button class="link-btn danger" data-action="report">🚩 Report</button>
+        <button class="link-btn danger" data-action="report" data-track="report_open">🚩 Report</button>
       </span>
     </div>
   </header>
@@ -75,11 +75,11 @@
         <input id="custom-topic" maxlength="40" placeholder="e.g. People who reply 'k'" autocomplete="off">
         <p class="muted small" style="margin:6px 0 0">Your opponent rants about this too. Keep it about situations, not real people.</p>
       </div>
-      <button class="btn big" type="submit">🥊 Find a duel</button>
+      <button class="btn big" type="submit" data-track="find_duel">🥊 Find a duel</button>
     </form>
     <div class="card record" id="record"></div>
     <details class="card how">
-      <summary>How it works</summary>
+      <summary data-track="how_it_works">How it works</summary>
       <ol>
         <li><b>Rant</b>: 3 minutes to vent about the topic. Your opponent does the same.</li>
         <li><b>Judge</b>: read their rant and rate how much they suffered, from 10 to 50.</li>
@@ -147,7 +147,7 @@
       <button class="btn ghost" id="download-btn">Download image</button>
       <button class="btn ghost wide" id="again-btn">🥊 New duel</button>
     </div>
-    <p class="center-text"><button class="link-btn danger" data-action="report">🚩 Report this person</button></p>
+    <p class="center-text"><button class="link-btn danger" data-action="report" data-track="report_open">🚩 Report this person</button></p>
   </section>
 
   <!-- Chat -->
@@ -159,11 +159,11 @@
     <div class="chat-log" id="chat-log" aria-live="polite"></div>
     <form class="chat-form" id="chat-form">
       <input id="chat-input" maxlength="300" placeholder="Say something nice (or petty)…" autocomplete="off">
-      <button class="btn" type="submit">Send</button>
+      <button class="btn" type="submit" data-track="chat_send">Send</button>
     </form>
     <p class="center-text">
       <button class="link-btn" id="chat-leave">Leave chat</button>
-      <button class="link-btn danger" data-action="report">🚩 Report</button>
+      <button class="link-btn danger" data-action="report" data-track="report_open">🚩 Report</button>
     </p>
   </section>
 
@@ -190,7 +190,7 @@
       <label class="radio"><input type="radio" name="reason" value="Spam"> Spam</label>
       <div class="row">
         <button class="btn ghost" type="button" id="report-cancel">Cancel</button>
-        <button class="btn danger-btn" type="submit">Report & end duel</button>
+        <button class="btn danger-btn" type="submit" data-track="report_submit">Report & end duel</button>
       </div>
     </form>
   </div>

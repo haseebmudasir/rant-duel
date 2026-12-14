@@ -7,6 +7,7 @@
 const express = require('express');
 const http = require('http');
 const path = require('path');
+const fs = require('fs');
 const crypto = require('crypto');
 const { Server } = require('socket.io');
 const BLOCKED_WORDS = require('./blocked-words');
@@ -118,18 +119,44 @@ function freshDay() {
     chatRequests: 0, chatsStarted: 0, chatMessages: 0, reactions: 0,
     reports: 0, bans: 0,
     peakOnline: 0, peakAt: null,
-    hourly: new Array(24).fill(0)
+    hourly: new Array(24).fill(0),
+    visits: 0, clicks: {}
   };
 }
 let dayStats = freshDay();
-const history = []; // finished days, newest first
+const history = []; // finished days, newest first (last 30)
+// Running totals of every finished day, so "all time" = allTimeBase + today.
+let allTimeBase = Object.assign(freshDay(), { day: 'all', since: Date.now() });
 function D() {
   if (dayStats.day !== today()) {
+    addInto(allTimeBase, dayStats);
     history.unshift(summarize(dayStats));
-    history.length = Math.min(history.length, 7);
+    history.length = Math.min(history.length, 30);
     dayStats = freshDay();
   }
   return dayStats;
+}
+// Adds one day's raw numbers into a running total (numbers, nested counters, hourly).
+function addInto(total, d) {
+  Object.keys(d).forEach((k) => {
+    const v = d[k];
+    if (k === 'day' || k === 'since' || k === 'peakAt') return;
+    if (k === 'peakOnline' || k === 'maxMisery') {
+      if (v > (total[k] || 0)) { total[k] = v; if (k === 'peakOnline') total.peakAt = d.peakAt; }
+    } else if (Array.isArray(v)) {
+      total[k] = (total[k] || new Array(v.length).fill(0)).map((x, i) => x + (v[i] || 0));
+    } else if (v && typeof v === 'object') {
+      total[k] = total[k] || {};
+      Object.keys(v).forEach((kk) => { total[k][kk] = (total[k][kk] || 0) + v[kk]; });
+    } else if (typeof v === 'number') {
+      total[k] = (total[k] || 0) + v;
+    }
+  });
+  return total;
+}
+function allTime() {
+  const t = addInto(JSON.parse(JSON.stringify(allTimeBase)), D());
+  return Object.assign(summarize(t), { since: allTimeBase.since });
 }
 function avg(total, n) { return n ? Math.round((total / n) * 10) / 10 : null; }
 function summarize(d) {
@@ -157,7 +184,10 @@ function summarize(d) {
     bans: d.bans,
     peakOnline: d.peakOnline,
     peakAt: d.peakAt,
-    hourly: d.hourly
+    hourly: d.hourly,
+    visits: d.visits || 0,
+    totalClicks: Object.values(d.clicks || {}).reduce((a, b) => a + b, 0),
+    clicks: Object.entries(d.clicks || {}).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count }))
   };
 }
 function snapshot() {
@@ -179,6 +209,9 @@ function snapshot() {
       chatsInProgress: inChat
     },
     today: summarize(D()),
+    allTime: allTime(),
+    savedTo: DATA_FILE,
+    lastSavedAt,
     history,
     customTopics: [...recentCustom.entries()]
       .sort((a, b) => b[1].lastUsed - a[1].lastUsed)
@@ -226,6 +259,7 @@ app.post('/api/topics/hide', express.json({ limit: '2kb' }), (req, res) => {
   if (!key) return res.status(400).json({ error: 'No topic given.' });
   if (req.body.hidden === false) hiddenTopics.delete(key); else hiddenTopics.add(key);
   pushTopics();
+  saveData();
   res.json({ ok: true, hidden: hiddenTopics.has(key) });
 });
 
@@ -443,6 +477,19 @@ io.on('connection', (socket) => {
   if (bannedIps.has(ip)) { socket.emit('banned'); socket.disconnect(true); return; }
   broadcastStats();
   socket.emit('topics', topicFeed());
+  D().visits++;
+
+  // Click tracking: the page sends the name of each button or link that was clicked.
+  socket.data.trackWindow = { start: Date.now(), n: 0 };
+  socket.on('track', (name) => {
+    if (typeof name !== 'string' || !/^[a-z0-9_-]{1,40}$/i.test(name)) return;
+    const w = socket.data.trackWindow;
+    if (Date.now() - w.start > 1000) { w.start = Date.now(); w.n = 0; }
+    if (++w.n > 10) return; // at most 10 a second per visitor
+    const clicks = D().clicks;
+    if (!(name in clicks) && Object.keys(clicks).length >= 150) return;
+    clicks[name] = (clicks[name] || 0) + 1;
+  });
 
   function leaveQueue() {
     const i = waitingList.indexOf(socket);
@@ -577,5 +624,56 @@ io.on('connection', (socket) => {
     broadcastStats();
   });
 });
+
+// ---------- Saving stats so they survive deploys and restarts ----------
+// On Azure, /home is permanent storage that deploys don't touch. Locally it's ./data.
+const DATA_DIR = process.env.DATA_DIR || (process.env.WEBSITE_SITE_NAME ? '/home/data/rant-duel' : path.join(__dirname, 'data'));
+const DATA_FILE = path.join(DATA_DIR, 'stats.json');
+let lastSavedAt = null;
+
+function saveData() {
+  try {
+    fs.mkdirSync(DATA_DIR, { recursive: true });
+    const data = {
+      v: 1,
+      savedAt: Date.now(),
+      dayStats, history, allTimeBase,
+      recentCustom: [...recentCustom.entries()],
+      hiddenTopics: [...hiddenTopics],
+      bannedIps: [...bannedIps],
+      reportsByIp: [...reportsByIp.entries()].map(([ip, set]) => [ip, [...set]])
+    };
+    const tmp = DATA_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(data));
+    fs.renameSync(tmp, DATA_FILE);
+    lastSavedAt = data.savedAt;
+  } catch (e) {
+    console.error('Could not save stats:', e.message);
+  }
+}
+
+function loadData() {
+  try {
+    const data = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8'));
+    if (data.v !== 1) return;
+    if (data.dayStats) dayStats = Object.assign(freshDay(), data.dayStats);
+    if (Array.isArray(data.history)) history.push(...data.history.slice(0, 30));
+    if (data.allTimeBase) allTimeBase = Object.assign(allTimeBase, data.allTimeBase);
+    (data.recentCustom || []).forEach(([k, v]) => recentCustom.set(k, v));
+    (data.hiddenTopics || []).forEach((k) => hiddenTopics.add(k));
+    (data.bannedIps || []).forEach((ip) => bannedIps.add(ip));
+    (data.reportsByIp || []).forEach(([ip, list]) => reportsByIp.set(ip, new Set(list)));
+    lastSavedAt = data.savedAt || null;
+    D(); // rolls the day over if the server was off at midnight
+    console.log('Loaded saved stats from', DATA_FILE);
+  } catch (e) {
+    if (e.code !== 'ENOENT') console.error('Could not load saved stats:', e.message);
+  }
+}
+
+loadData();
+setInterval(saveData, 30 * 1000);
+// Azure stops the app with SIGTERM before a deploy or restart: save first.
+['SIGTERM', 'SIGINT'].forEach((sig) => process.on(sig, () => { saveData(); process.exit(0); }));
 
 server.listen(PORT, () => console.log(`Rant Duel running on http://localhost:${PORT}`));
